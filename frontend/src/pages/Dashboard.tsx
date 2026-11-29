@@ -28,7 +28,7 @@ interface Dash {
     trucks: { plate: string; trips: number; tons: number }[] } | null;
 }
 
-/** Мусоровозы за месяц: тонны, стоимость вывезенных тонн, ФОТ водителей и ФР, по машинам. Вместо «Сейчас в рейсе». */
+/** Мусоровозы за месяц: тонны, стоимость вывезенных тонн, общий ФОТ (водители и грузчики) и ФР, по машинам. Вместо «Сейчас в рейсе». */
 function GarbageCard({ g }: { g: NonNullable<Dash["garbage"]> }) {
   const max = Math.max(...g.trucks.map((t) => t.tons), 1);
   return (
@@ -38,7 +38,7 @@ function GarbageCard({ g }: { g: NonNullable<Dash["garbage"]> }) {
           <div className="garbage-nums">
             <div><span className="muted small">Вывезено</span><strong>{fmtNum(g.tons, 2)}&nbsp;т</strong><span className="muted small">{g.trips} {plural(g.trips, "рейс", "рейса", "рейсов")} · сегодня {fmtNum(g.today_tons, 2)} т</span></div>
             <div><span className="muted small">Стоимость тонн</span><strong>{rub(g.cost)}</strong></div>
-            {g.fot !== null && <div><span className="muted small">ФОТ водителей</span><strong>{rub(g.fot)}</strong></div>}
+            {g.fot !== null && <div title="Водители и грузчики экипажей за тонны, как в «Зарплате мусоровозов»"><span className="muted small">Общий ФОТ</span><strong>{rub(g.fot)}</strong></div>}
             {g.fr !== null && <div><span className="muted small">ФР</span><strong className={g.fr < 0 ? "bad" : "good"}>{rub(g.fr)}</strong></div>}
           </div>
           <ul className="garbage-trucks">

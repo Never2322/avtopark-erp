@@ -174,11 +174,11 @@ def fines_summary(db: Session, p: Principal, legal_entity_id: int | None) -> dic
 
 
 def garbage_summary(db: Session, p: Principal, legal_entity_id: int | None) -> dict | None:
-    """Мусоровозы за текущий месяц: рейсы, тонны, стоимость вывезенных тонн (тонны × цена за тонну), ФОТ водителей по их тарифам
+    """Мусоровозы за текущий месяц: рейсы, тонны, стоимость вывезенных тонн (тонны × цена за тонну), общий ФОТ (водители и грузчики, как в «Зарплате мусоровозов»)
     и ФР = стоимость − ФОТ; по каждой машине тонны и рейсы, сколько тонн сегодня и сколько талонов ждут веса.
     Видно с правом на журнал тоннажа; ФОТ и ФР — ещё и с правом видеть часы и заработок."""
     from app.models import WeighTicket
-    from app.services import payroll as pay_svc
+    from app.routers import garbage_pay
     scope = p.scope("weigh_tickets.view").narrow(legal_entity_id)
     if not scope:
         return None
@@ -194,7 +194,8 @@ def garbage_summary(db: Session, p: Principal, legal_entity_id: int | None) -> d
     from app.services.weigh import trip_cost
     cost = sum((trip_cost(t, vehicles.get(t.vehicle_id)) or Decimal(0) for t in tickets), Decimal(0))
     see_pay = bool(p.scope("worklog.view").narrow(legal_entity_id))
-    fot = sum((r["amount"] for r in pay_svc.ton_rows(db, tickets)), Decimal(0)) if see_pay else None
+    # общий ФОТ: водители и грузчики экипажей за тонны — та же сумма, что «Итог за месяц» в «Зарплате мусоровозов»
+    fot = Decimal(str(garbage_pay.build(db, p, first, today, legal_entity_id)["total"])) if see_pay else None
     by_v: dict[int, dict] = {}
     for t in tickets:
         a = by_v.setdefault(t.vehicle_id, {"trips": 0, "tons": 0.0})

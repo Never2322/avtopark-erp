@@ -93,3 +93,16 @@ def test_loader_can_be_added_to_a_day_crew(make_client, world):
     assert make_client("mech_a").post("/garbage-salary/crew", body).status_code == 403
     r = d.post("/garbage-salary/crew/remove", body)
     assert r.status_code == 200 and late not in {x["employee_id"] for x in r.json()["days"][0]["people"]}
+
+
+def test_dashboard_total_payroll_includes_loaders(make_client, world):
+    d, _ = ton_driver(world, make_client, rate=600)
+    lid = make_loader(world)
+    with session_factory()() as db:
+        db.add(LoaderAssignment(vehicle_id=world.va1, employee_id=lid, started_on=FIRST))
+        db.commit()
+    ticket(world, world.d1, "10")
+    day = d.get("/garbage-salary").json()["days"][0]
+    d.put("/garbage-salary/rate", {"date": day["date"], "vehicle_id": day["vehicle_id"], "employee_id": lid, "rate": "200"})
+    g = d.get("/dashboard").json()["garbage"]
+    assert g["fot"] == 6000 + 2000 == d.get("/garbage-salary").json()["total"]
