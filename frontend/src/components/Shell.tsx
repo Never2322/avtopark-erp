@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BellRing, Building2, Camera, CalendarCheck, CalendarClock, CalendarDays, ChevronDown, ChevronRight, ClipboardList, DatabaseBackup, Gauge, LayoutDashboard, LogOut, Menu, PencilLine, ScrollText, Search, ShieldCheck,
   Truck, User as UserIcon, UserCheck, UserCog, Users, UsersRound, Wrench, FolderOpen, NotebookPen, ShoppingCart, ReceiptText, Receipt, Megaphone, Newspaper, Boxes, ArrowLeftRight, BarChart3, FileUp, Hourglass, ListOrdered, MapPin, Recycle, Signpost, CalendarRange, Send, Settings, Wallet, Weight, X, type LucideIcon,
-  PiggyBank,
+  PiggyBank, Fuel, Shovel,
 } from "lucide-react";
 import { ConnectionBar, useOutboxSync } from "./Outbox";
 import { BellMenu, useNotifSummary } from "./Bell";
@@ -38,6 +38,24 @@ const NAV: Group[] = [
       { to: "/reminders", label: "Напоминания", icon: BellRing, any: ["reminders.view"], badge: "reminders", words: "сроки то просрочено" },
       { to: "/announcements", label: "Объявления", icon: Megaphone, any: ["announcements.view"], badge: "news", words: "новости сообщения" },
       { to: "/news", label: "Мои объявления", icon: Newspaper, any: ["announcements.read_own"], unless: ["announcements.view"], badge: "news", words: "новости сообщения" },
+    ],
+  },
+  {
+    key: "reports", title: "Отчёты", icon: BarChart3, tone: "violet",
+    items: [
+      { to: "/reports", label: "Все отчёты", icon: BarChart3, any: ["reports.view"], end: true, words: "отчёт итоги excel выгрузка" },
+      { to: "/reports/month", label: "Итоги и затраты по технике", icon: BarChart3, any: ["vehicles.view"], all: ["reports.view"], words: "итоги месяц затраты по статьям" },
+      { to: "/reports/spec_costs", label: "Затраты на спецтехнику", icon: BarChart3, any: ["bills.view"], all: ["reports.view", "reports.money"], words: "запчасти жидкости расходники лимит отчёт" },
+      { to: "/reports/uds_costs", label: "Затраты на УДС", icon: BarChart3, any: ["bills.view"], all: ["reports.view", "reports.money"], words: "триммеры инструмент перчатки мешки лимит отчёт" },
+      { to: "/reports/mileage_fuel", label: "Пробег и топливо", icon: BarChart3, any: ["vehicles.view"], all: ["reports.view"], words: "пробег км топливо литры рубли" },
+      { to: "/reports/repairs", label: "Ремонты по месяцам", icon: BarChart3, any: ["vehicles.view"], all: ["reports.view", "reports.money"], words: "ремонт затраты запчасти" },
+      { to: "/reports/waybill_fuel", label: "Расход по путевым листам", icon: BarChart3, any: ["waybills.view"], all: ["reports.view"], words: "перерасход путевой" },
+      { to: "/reports/downtime", label: "Простои", icon: BarChart3, any: ["vehicles.view"], all: ["reports.view"], words: "ремонт простой дни" },
+      { to: "/reports/orders", label: "Заказы по заказчикам", icon: BarChart3, any: ["orders.view"], all: ["reports.view"], words: "выручка заказчики" },
+      { to: "/reports/salary", label: "Зарплата за месяц", icon: BarChart3, any: ["worklog.view"], all: ["reports.view"], words: "зарплата часы" },
+      { to: "/reports/tonnage", label: "Тоннаж самосвалов", icon: BarChart3, any: ["weigh_tickets.view"], all: ["reports.view"], words: "тонны самосвал" },
+      { to: "/reports/garbage", label: "Мусоровозы за месяц", icon: BarChart3, any: ["weigh_tickets.view"], all: ["reports.view"], words: "тонны итог отчёт мусоровозы пробег топливо затраты" },
+      { to: "/reports/day", label: "Отчёт за день", icon: BarChart3, any: ["worklog.view", "waybills.view", "fuel_fills.view"], all: ["reports.view"], words: "день водители" },
     ],
   },
   {
@@ -76,7 +94,6 @@ const NAV: Group[] = [
       ...withSub("Тоннаж и ходки", [
         { to: "/tonnage", label: "Тоннаж", icon: Weight, any: ["weigh_tickets.view_own"], unless: ["weigh_tickets.view"], feature: ["tonnage", "garbage"], end: true, words: "талон вес весы тонны" },
         ...sectionItems("weigh_tickets"),
-        { to: "/reports/garbage", label: "Мусоровозы за месяц", icon: BarChart3, any: ["weigh_tickets.view"], all: ["reports.view"], words: "тонны итог отчёт мусоровозы пробег топливо затраты" },
       ]),
       ...withSub("Зарплата", [
         { to: "/garbage-salary", label: "Зарплата мусоровозов", icon: Wallet, any: ["worklog.view"], words: "зарплата заработок выплата тонны водители мусоровозов аванс" },
@@ -124,10 +141,11 @@ const NAV: Group[] = [
     key: "money", title: "Деньги и заказы", icon: Wallet, tone: "violet",
     items: [
       { to: "/expenses", label: "Расходы", icon: Receipt, any: ["reports.money"], end: true, words: "траты затраты счета итог месяц" },
-      { to: "/bills", label: "Счета на ремонт", icon: ReceiptText, any: ["bills.view"], words: "запчасти поставщик оплата ремонт счёт к оплате" },
+      { to: "/bills", label: "Счета на ремонт", icon: ReceiptText, any: ["bills.view"], words: "запчасти поставщик оплата ремонт счёт к оплате затраты на спецтехнику лимит" },
+      { to: "/fuel-costs", label: "Затраты на топливо", icon: Fuel, any: ["fuel_fills.view", "bills.view", "vehicle_files.view"], end: true, words: "топливо заправки страховка то лимит" },
+      { to: "/uds-costs", label: "Затраты на УДС", icon: Shovel, any: ["bills.view"], end: true, words: "удс триммеры инструмент перчатки мешки лимит" },
       ...sectionItems("expenses", "orders", "documents"),
       ...withSub("Касса", sectionItems("cash", "cash_accounts", "payments")),
-      ...withSub("Отчёты", [{ to: "/reports", label: "Отчёты", icon: BarChart3, any: ["reports.view"], words: "затраты зарплата выручка" }]),
     ],
   },
   {
@@ -144,6 +162,26 @@ const NAV: Group[] = [
     ],
   },
 ];
+
+/** Группа «Мусоровозы» нужна водителю мусоровоза (за ним закреплён мусоровоз) и офису, который ведёт мусоровозы. Водителю самосвала и другой
+ * техники её не показываем, даже если при настройке меню в неё перетащили какой-то пункт: такие пункты встают на своё обычное место. */
+const GARBAGE_OFFICE = ["route_plan.view", "route_notes.view", "weigh_tickets.view", "worklog.view", "garbage_routes.view", "assignments.manage"];
+const garbageAllowed = (feature: boolean | undefined, canAny: (...p: string[]) => boolean) => !!feature || canAny(...GARBAGE_OFFICE);
+
+function regroup(full: Group[], visible: (i: Item) => boolean, garbageOk: boolean): Group[] {
+  const groups = full.map((g) => ({ ...g, items: g.items.filter(visible) }));
+  if (garbageOk) return groups;
+  const g = groups.find((x) => x.key === "garbage");
+  if (!g) return groups;
+  const homeOf = new Map(NAV.flatMap((n) => n.items.map((i) => [i.id ?? i.to, n.key] as const)));
+  for (const i of g.items) {
+    const key = homeOf.get(i.id ?? i.to);
+    const to = key && key !== "garbage" ? groups.find((x) => x.key === key) : undefined;
+    if (to) to.items.push(i);
+  }
+  g.items = [];
+  return groups;
+}
 
 /** Страницы без пункта в меню: подпись «где я» всё равно должна быть. */
 const EXTRA_TITLES: Record<string, string> = { "/profile": "Профиль и пароль", "/notifications": "Уведомления", "/outbox": "Очередь отправки" };
@@ -230,7 +268,7 @@ export function Shell() {
   const full = useMemo(() => applyLayout(NAV, layout.data?.layout), [layout.data]);
   // что доступно этому человеку; пустые группы не показываются
   const visible = (i: Item) => canAny(...i.any) && !(i.unless && canAny(...i.unless)) && (!i.all || i.all.every((k) => can(k))) && [i.feature ?? []].flat().every((f) => !!me!.features?.[f]) && !(i.noFeature && me!.features?.[i.noFeature]);
-  const groups = full.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length > 0);
+  const groups = regroup(full, visible, garbageAllowed(me!.features?.garbage, canAny)).filter((g) => g.items.length > 0);
 
   // где человек сейчас: самый подходящий пункт меню (самый длинный адрес) и его группа
   let here: { group: Group; item: Item } | null = null;

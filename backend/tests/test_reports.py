@@ -107,12 +107,13 @@ def seed_may(world):
 
 def test_list_depends_on_rights(make_client, world):
     names = lambda who: {x["name"] for x in make_client(who).get("/reports").json()["items"]}          # noqa: E731
-    assert names("dir_a") == {"month", "mileage", "fuel", "repairs", "waybill_fuel", "downtime", "orders", "salary", "garbage_salary", "tonnage", "garbage", "day"}
-    assert names("acc_a") >= {"month", "repairs", "orders", "mileage"}
+    assert names("dir_a") == {"month", "spec_costs", "uds_costs", "mileage_fuel", "repairs", "waybill_fuel", "downtime", "orders", "salary", "garbage_salary",
+                              "tonnage", "garbage", "day"}
+    assert names("acc_a") >= {"month", "repairs", "orders", "mileage_fuel", "spec_costs"}
     disp = names("disp_a")
-    assert {"month", "mileage", "fuel", "downtime", "orders"} <= disp and "repairs" not in disp
+    assert {"month", "mileage_fuel", "downtime", "orders"} <= disp and "repairs" not in disp and "spec_costs" not in disp
     mech = names("mech_a")
-    assert "mileage" in mech and "fuel" in mech and not ({"repairs", "orders"} & mech)
+    assert "mileage_fuel" in mech and not ({"repairs", "orders", "spec_costs"} & mech)
     for who in ("drv1", "store_a", "emp_a"):
         assert make_client(who).get("/reports").status_code == 403
     can = make_client("dir_a").get("/reports").json()["can"]
@@ -137,9 +138,9 @@ def test_money_is_hidden_without_right(make_client, world):
     assert "cost" not in keys(plain)
     assert any("рублях" in h for h in plain["hidden"])
     assert row_of(plain, "К100")["km"] == row_of(full, "К100")["km"]                  # остальное одинаково
-    fuel_plain = rep(disp, "fuel", RANGE_MAY)
-    assert "amount" not in keys(fuel_plain) and any("Сумма заправок" in h for h in fuel_plain["hidden"])
-    assert "amount" in keys(rep(boss, "fuel", RANGE_MAY))
+    fuel_plain = rep(disp, "mileage_fuel", P_MAY + "&n=1")
+    assert "rub" not in keys(fuel_plain) and any("Топливо в рублях" in h for h in fuel_plain["hidden"])
+    assert "rub" in keys(rep(boss, "mileage_fuel", P_MAY + "&n=1"))
     # деньги не просачиваются ни в таблицы, ни в дополнительные листы
     assert not any("Сумма" in c["label"] or "₽" in c["label"] for e in plain["extras"] for c in e["columns"])
     assert {e["title"] for e in plain["extras"]} >= {"Штрафы за месяц", "Рейсы за месяц"}
@@ -159,36 +160,34 @@ def test_mileage_uses_boundaries_and_corrections(make_client, world):
         feb = rows[1].id
         vid = v.id
     boss = make_client("dir_a")
-    q = "from=2026-02-01&to=2026-03-31"
-    res = rep(boss, "mileage", q)
-    row = row_of(res, "П777")
-    assert (row["km_from"], row["km_to"], row["km"], row["km_days"], row["km_avg"]) == (1000.0, 1800.0, 800.0, 2, 400.0)
-    assert res["period"]["kind"] == "range" and res["chart"]["unit"] == "км" and len(res["chart"]["labels"]) == 59
-    daily = next(e for e in res["extras"] if e["title"].startswith("Пробег по дням"))
-    feb10 = next(r for r in daily["rows"] if r[0] == "2026-02-10")
-    assert feb10[1] == 500.0 and feb10[2] == 1 and daily["totals"][1] == 800.0
+    q = "month=2026-03&n=2"                                                       # февраль и март
+    res = rep(boss, "mileage_fuel", q)
+    assert row_of(res, "П777")["km"] == 800.0 and res["period"]["kind"] == "months" and res["period"]["n"] == 2
+    by_month = next(e for e in res["extras"] if e["title"] == "Пробег по месяцам, км")
+    r = next(x for x in by_month["rows"] if x[0].startswith("П777"))
+    assert r[1:] == [500.0, 300.0, 800.0]
     with session_factory()() as db:                                               # исправление заменяет показание, старое остаётся в журнале
         db.add(VehicleReading(vehicle_id=vid, kind="km", value=Decimal(1400), recorded_at=at(2026, 2, 10), corrects_id=feb, review_state="ok"))
         db.commit()
-    assert row_of(rep(boss, "mileage", q), "П777")["km"] == 800.0
-    assert row_of(rep(boss, "mileage", "from=2026-02-01&to=2026-02-28"), "П777")["km"] == 400.0
+    assert row_of(rep(boss, "mileage_fuel", q), "П777")["km"] == 800.0
+    assert row_of(rep(boss, "mileage_fuel", "month=2026-02&n=1"), "П777")["km"] == 400.0
     with session_factory()() as db:                                               # показание на проверке не учитывается
         db.add(VehicleReading(vehicle_id=vid, kind="km", value=Decimal(9999), recorded_at=at(2026, 3, 20), review_state="pending"))
         db.commit()
-    assert row_of(rep(boss, "mileage", q), "П777")["km"] == 800.0
-    long = rep(boss, "mileage", "from=2025-01-01&to=2026-03-31")                  # длинный период: без таблицы по дням
-    assert row_of(long, "П777")["km"] == 800.0 and not long["extras"]
+    assert row_of(rep(boss, "mileage_fuel", q), "П777")["km"] == 800.0
+    assert boss.get("/reports/mileage_fuel", params={"month": "2026-03", "n": 13}).status_code == 422
 
 
-def test_fuel_report(make_client, world):
+def test_fuel_in_mileage_and_fuel_report(make_client, world):
     seed_may(world)
-    res = rep(make_client("dir_a"), "fuel", RANGE_MAY)
+    res = rep(make_client("dir_a"), "mileage_fuel", P_MAY + "&n=1")
     row = row_of(res, "К100")
-    assert (row["count"], row["liters"], row["amount"]) == (3, 130.0, 10000.0)             # архив и апрель не считаются
-    assert row["per100"] == 20.0 and row["norm"] == 16.0 and row["dev"] == 25.0           # (20 + 60) л на 400 км между полными баками
-    assert res["table"]["totals"][0] == "Итого" and res["table"]["totals"][1] == 3
-    assert res["chart"]["labels"] == ["май 26"] and res["chart"]["values"] == [130.0]
-    assert row_of(rep(make_client("dir_a"), "fuel", "from=2026-05-01&to=2026-05-09"), "К100")["per100"] is None
+    assert (row["fills"], row["liters"], row["rub"]) == (3, 130.0, 10000.0)               # архив и апрель не считаются
+    totals = next(e for e in res["extras"] if e["title"] == "Итого по месяцам")
+    assert [c["label"] for c in totals["columns"]] == ["Месяц", "Пробег, км", "Топливо, л", "Топливо, ₽"]
+    assert res["chart"]["unit"] == "л" and res["chart"]["labels"] == ["май 26"]
+    two = rep(make_client("dir_a"), "mileage_fuel", P_MAY + "&n=2")                        # апрель тоже в периоде
+    assert two["period"]["n"] == 2 and len(two["chart"]["labels"]) == 2
 
 
 def test_costs_do_not_count_twice(make_client, world):
@@ -344,11 +343,11 @@ def test_entities_are_separated(make_client, world):
 
 def test_bad_periods_are_rejected(make_client, world):
     boss = make_client("dir_a")
-    for url, field in (("/reports/month?month=2026-13", "month"), ("/reports/month?month=abc", "month"), ("/reports/mileage?from=2026-5", "from"),
-                       ("/reports/fuel?from=вчера", "from"), ("/reports/fuel?from=2026-05-10&to=2026-05-01", "to"), ("/reports/fuel?from=2015-01-01&to=2026-05-01", "to")):
+    for url, field in (("/reports/month?month=2026-13", "month"), ("/reports/month?month=abc", "month"), ("/reports/downtime?from=2026-5", "from"),
+                       ("/reports/downtime?from=вчера", "from"), ("/reports/downtime?from=2026-05-10&to=2026-05-01", "to"), ("/reports/downtime?from=2015-01-01&to=2026-05-01", "to")):
         r = boss.get(url)
         assert r.status_code == 422 and r.json()["code"] == "bad_period" and r.json()["field"] == field, (url, r.text)
-    assert boss.get("/reports/fuel").status_code == 200                                              # по умолчанию с начала года по сегодня
+    assert boss.get("/reports/downtime").status_code == 200                                              # по умолчанию с начала года по сегодня
     assert boss.get("/reports/month").status_code == 200
 
 
@@ -410,9 +409,9 @@ def test_excel_export_hides_money_like_screen(make_client, world):
 def test_export_needs_its_own_right(make_client, world):
     seed_may(world)
     mech = make_client("mech_a")
-    assert mech.get("/reports/mileage").status_code == 200
-    assert mech.get("/reports/mileage/export.xlsx").status_code == 403
-    assert mech.get("/reports/mileage/export.csv").status_code == 403
+    assert mech.get("/reports/mileage_fuel").status_code == 200
+    assert mech.get("/reports/mileage_fuel/export.xlsx").status_code == 403
+    assert mech.get("/reports/mileage_fuel/export.csv").status_code == 403
     assert make_client("disp_a").get("/reports/costs/export.xlsx?" + RANGE_MAY).status_code == 404
 
 

@@ -38,8 +38,9 @@ def check_entity(p: Principal, perm: str, legal_entity_id: int | None) -> None:
         raise fail(403, "forbidden", "Нет доступа к этому юридическому лицу")
 
 
-def build(db: Session, p: Principal, rep: svc.Report, legal_entity_id: int | None, month: str | None, frm: str | None, to: str | None) -> dict:
-    res, _ = svc.run(db, p, rep, legal_entity_id=legal_entity_id, month=month, frm=frm, to=to, today=local_today(), now=utcnow())
+def build(db: Session, p: Principal, rep: svc.Report, legal_entity_id: int | None, month: str | None, frm: str | None, to: str | None,
+          n: int | None = None) -> dict:
+    res, _ = svc.run(db, p, rep, legal_entity_id=legal_entity_id, month=month, frm=frm, to=to, today=local_today(), now=utcnow(), n=n)
     res["legal_entity_id"] = legal_entity_id
     return res
 
@@ -51,11 +52,11 @@ def list_reports(p: Principal = Depends(require("reports.view"))):
 
 
 @router.get("/{name}")
-def get_report(name: str, legal_entity_id: int | None = None, month: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None,
+def get_report(name: str, legal_entity_id: int | None = None, month: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None, n: int | None = None,
                p: Principal = Depends(require("reports.view")), db: Session = Depends(get_db)):
     rep = report_or_404(p, name)
     check_entity(p, "reports.view", legal_entity_id)
-    res = build(db, p, rep, legal_entity_id, month, frm, to)
+    res = build(db, p, rep, legal_entity_id, month, frm, to, n)
     res.pop("sheets", None)
     res["can"] = {"export": p.scope("reports.export").allows(legal_entity_id) if legal_entity_id is not None else bool(p.scope("reports.export"))}
     return res
@@ -119,12 +120,12 @@ def file_stem(name: str, res: dict) -> str:
 
 
 @router.get("/{name}/export.xlsx")
-def export_xlsx(name: str, legal_entity_id: int | None = None, month: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None,
+def export_xlsx(name: str, legal_entity_id: int | None = None, month: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None, n: int | None = None,
                 p: Principal = Depends(require("reports.export")), db: Session = Depends(get_db)):
     rep = report_or_404(p, name)
     check_entity(p, "reports.export", legal_entity_id)
     check_entity(p, "reports.view", legal_entity_id)
-    res = build(db, p, rep, legal_entity_id, month, frm, to)
+    res = build(db, p, rep, legal_entity_id, month, frm, to, n)
     stamp = utcnow().astimezone(org_tz()).strftime("%d.%m.%Y %H:%M")
     sheets = []
     if res.get("matrix"):
@@ -140,12 +141,12 @@ def export_xlsx(name: str, legal_entity_id: int | None = None, month: str | None
 
 
 @router.get("/{name}/export.csv")
-def export_csv(name: str, legal_entity_id: int | None = None, month: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None,
+def export_csv(name: str, legal_entity_id: int | None = None, month: str | None = None, frm: str | None = Query(None, alias="from"), to: str | None = None, n: int | None = None,
                p: Principal = Depends(require("reports.export")), db: Session = Depends(get_db)):
     rep = report_or_404(p, name)
     check_entity(p, "reports.export", legal_entity_id)
     check_entity(p, "reports.view", legal_entity_id)
-    res = build(db, p, rep, legal_entity_id, month, frm, to)
+    res = build(db, p, rep, legal_entity_id, month, frm, to, n)
     out: list[list] = []
     for i, (title, tbl) in enumerate([(res["title"], res["table"])] + [(e["title"], e) for e in res["extras"]]):
         rows, _ = sheet_of(tbl)

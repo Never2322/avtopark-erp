@@ -20,7 +20,7 @@ interface Budget { month: string; items: BudgetItem[]; none: number; can_edit: b
 interface Totals { count: number; total: number; paid: number; unpaid: number; vat: number; cancelled: number }
 interface BillPage extends Page<BillRow> { totals: Totals; month: string; budget: Budget | null }
 export interface BillMeta {
-  categories: { code: string; label: string }[]; statuses: { code: string; label: string }[]; kinds: { code: string; label: string }[]; vat_rates: { value: number; label: string }[]; units: string[];
+  categories: { code: string; label: string; section: string }[]; statuses: { code: string; label: string }[]; kinds: { code: string; label: string }[]; vat_rates: { value: number; label: string }[]; units: string[];
   months: string[]; month_labels: Record<string, string>; default_month: string; entities: { id: number; name: string }[];
   can: { create: boolean; export: boolean; pay: boolean; edit: boolean; void: boolean; catalog: boolean; purchases: boolean };
 }
@@ -31,7 +31,7 @@ export function BillStatus({ code, label }: { code: string; label: string }) {
 }
 
 /** Бюджет на месяц по категории: сумму вписывает директор, счета этой категории за месяц вычитаются из неё. */
-function BudgetBox({ b, month, can, onSaved }: { b: BudgetItem; month: string; can: boolean; onSaved: () => void }) {
+export function BudgetBox({ b, month, can, onSaved }: { b: BudgetItem; month: string; can: boolean; onSaved: () => void }) {
   const toast = useToast();
   const [v, setV] = useState<string | null>(null);
   const shown = v ?? (b.budget != null ? String(b.budget).replace(".", ",") : "");
@@ -104,7 +104,13 @@ function SummaryTab({ entity, vehicle }: { entity?: number; vehicle: string }) {
   );
 }
 
-export function Bills() {
+/** Разделы затрат, которые показывает эта страница: спецтехника (по умолчанию) и УДС. */
+const SECTIONS = {
+  spec: { title: "Счета на ремонт", sub: "Что выставили поставщики за запчасти и работы, сколько заплатили и сколько ещё должны" },
+  uds: { title: "Затраты на УДС", sub: "Триммеры и их ТО, ручной инструмент и перчатки, мешки: лимит на месяц и все счета по ним" },
+} as const;
+
+export function Bills({ section = "spec" }: { section?: keyof typeof SECTIONS }) {
   const nav = useNavigate();
   const entity = useEntityParam();
   const meta = useBillMeta();
@@ -119,25 +125,28 @@ export function Bills() {
   useEffect(() => { setText(s.q); }, [s.q]);
 
   const month = s.month || meta.data?.default_month || "";
-  const params = { q: s.q, month, category: s.cat, vehicle_id: s.vehicle, archived: s.archived === "1", legal_entity_id: entity, page: Number(s.page), page_size: 25 };
+  const params = { q: s.q, month, category: s.cat, section, vehicle_id: s.vehicle, archived: s.archived === "1", legal_entity_id: entity, page: Number(s.page), page_size: 25 };
   const list = useQuery({ queryKey: ["bills", params], queryFn: () => get<BillPage>("/bills", params), enabled: !!month && s.tab === "list", placeholderData: (p) => p });
   const d = list.data;
   const can = meta.data?.can;
   const filtered = !!(s.q || s.cat || s.vehicle || s.archived);
+  const cats = (meta.data?.categories ?? []).filter((x) => x.section === section);
+  const newCat = cats.some((x) => x.code === s.cat) ? s.cat : section === "spec" ? "" : cats[0]?.code ?? "";
+  const catParam = newCat ? `&category=${newCat}` : "";
   const refresh = () => qc.invalidateQueries({ queryKey: ["bills"] });
   const setCategory = (r: BillRow, category: string) =>
     post(`/bills/${r.id}/category`, { category: category || null }).then(refresh).catch((e) => toast.error(errorText(e)));
 
   return (
     <>
-      <PageHeader title="Счета на ремонт" sub="Что выставили поставщики за запчасти и работы, сколько заплатили и сколько ещё должны"
+      <PageHeader title={SECTIONS[section].title} sub={SECTIONS[section].sub}
         actions={<>
           {can?.export && s.tab === "list" && <a className="btn" href={`/api/bills/export.xlsx${qs({ ...params, page: undefined, page_size: undefined })}`}><Download size={16} aria-hidden /> В Excel</a>}
           {can?.create && <Button variant="primary" icon={FileUp} onClick={() => setAuto(true)}>Загрузить счёт</Button>}
-          {can?.create && <Button icon={Upload} onClick={() => nav("/bills/new?kind=uploaded")}>Внести вручную</Button>}
-          {can?.create && <Button icon={FilePlus2} onClick={() => nav("/bills/new?kind=issued")}>Выписать счёт</Button>}
+          {can?.create && <Button icon={Upload} onClick={() => nav(`/bills/new?kind=uploaded${catParam}`)}>Внести вручную</Button>}
+          {can?.create && <Button icon={FilePlus2} onClick={() => nav(`/bills/new?kind=issued${catParam}`)}>Выписать счёт</Button>}
         </>} />
-      <Tabs tabs={[{ id: "list", label: "Счета" }, { id: "summary", label: "Сколько потратили" }]} value={s.tab as "list" | "summary"} onChange={(v) => setS({ tab: v })} />
+      {section === "spec" && <Tabs tabs={[{ id: "list", label: "Счета" }, { id: "summary", label: "Сколько потратили" }]} value={s.tab as "list" | "summary"} onChange={(v) => setS({ tab: v })} />}
       <Card flush>
         <div className="toolbar" style={{ padding: "14px 14px 0" }}>
           {s.tab === "list" && (
@@ -158,11 +167,11 @@ export function Bills() {
           </select>
           {s.tab === "list" && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={s.archived === "1"} onChange={(e) => setS({ archived: e.target.checked ? "1" : "" })} /> <span>Архив</span></label>}
         </div>
-        {s.tab === "list" ? (
+        {s.tab === "list" || section !== "spec" ? (
           <>
             <div style={{ padding: "12px 14px" }}>
               <FilterChips value={s.cat} onChange={(v) => setS({ cat: v, page: "1" })}
-                options={[{ id: "", label: "Все" }, ...(meta.data?.categories.map((x) => ({ id: x.code, label: x.label })) ?? []), { id: "none", label: "Без категории" }]} />
+                options={[{ id: "", label: "Все" }, ...cats.map((x) => ({ id: x.code, label: x.label })), ...(section === "spec" ? [{ id: "none", label: "Без категории" }] : [])]} />
             </div>
             {d?.budget ? (
               <div className="budget-boxes">
@@ -202,7 +211,7 @@ export function Bills() {
           </>
         ) : <SummaryTab entity={entity} vehicle={s.vehicle} />}
       </Card>
-      {auto && meta.data && <BillAuto meta={meta.data} entity={entity} onClose={() => setAuto(false)} />}
+      {auto && meta.data && <BillAuto meta={meta.data} entity={entity} category={newCat} onClose={() => setAuto(false)} />}
     </>
   );
 }

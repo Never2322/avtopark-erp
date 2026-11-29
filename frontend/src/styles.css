@@ -2058,3 +2058,15 @@ html[data-theme="light"] .login-wrap .login-stage .login-card { box-shadow: -10p
 @media (prefers-reduced-motion: reduce) {
   .login-sparks, .login-ground, .lg-run, .lg-shine { display: none; }
 }
+.budget-boxes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.budget-box.cat-fuel { --tone: var(--info); }
+.budget-box.cat-insurance_to { --tone: var(--warning); }
+.budget-box.cat-trimmers { --tone: var(--success); }
+.budget-box.cat-tools { --tone: var(--info); }
+.budget-box.cat-bags { --tone: var(--warning); }
+@media (max-width: 760px) { .budget-boxes.two { grid-template-columns: 1fr; } }
+.gs-add { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 3px 9px; border: 1px dashed var(--border-strong); border-radius: 999px; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; transition: color 0.15s, border-color 0.15s, box-shadow 0.2s; }
+.gs-add:hover { color: var(--text); border-color: var(--mint); box-shadow: 0 0 10px rgba(var(--glow), 0.3); }
+.gs-add-select { margin-top: 6px; max-width: 240px; }
+.gs-del { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; vertical-align: middle; }
+.gs-del:hover { background: var(--hover); color: var(--error); }

@@ -14,6 +14,9 @@ export interface Layout { groups: LayoutGroup[] }
 export interface MenuLayoutRes { layout: Layout | null; can_edit: boolean }
 
 export const itemId = (i: Item) => i.id ?? i.to;
+/** Пункты, которые программа перенесла в другую группу: сохранённая настройка меню их больше не держит на старом месте
+ * (название, если его меняли, остаётся). */
+const MOVED = new Set(["/reports", "/reports/garbage", "/hauls"]);
 
 /** Меню по умолчанию + сохранённая настройка. Незнакомые ключи пропускаются, пункты, которых в настройке нет, встают на место по умолчанию. */
 export function applyLayout(nav: Group[], layout: Layout | null | undefined): Group[] {
@@ -21,6 +24,7 @@ export function applyLayout(nav: Group[], layout: Layout | null | undefined): Gr
   const known = new Map<string, Item>();
   nav.forEach((g) => g.items.forEach((i) => known.set(itemId(i), i)));
   const used = new Set<string>();
+  const renamed = new Map<string, string>();
   const out: Group[] = [];
   for (const lg of layout.groups) {
     const g = nav.find((x) => x.key === lg.key);
@@ -29,17 +33,24 @@ export function applyLayout(nav: Group[], layout: Layout | null | undefined): Gr
     for (const li of lg.items) {
       const i = known.get(li.id);
       if (!i || used.has(li.id)) continue;
+      if (MOVED.has(li.id)) { if (li.label) renamed.set(li.id, li.label); continue; }
       used.add(li.id);
       items.push({ ...i, label: li.label || i.label, sub: li.sub || undefined });
     }
     out.push({ ...g, title: lg.title || g.title, items });
   }
-  for (const g of nav) if (!out.some((o) => o.key === g.key)) out.push({ ...g, items: [] });
+  // новые группы (появились в программе после настройки меню) встают на своё место: сразу за той группой, за которой стоят по умолчанию
+  nav.forEach((g, n) => {
+    if (out.some((o) => o.key === g.key)) return;
+    const prev = n > 0 ? out.findIndex((o) => o.key === nav[n - 1].key) : -1;
+    out.splice(prev + 1, 0, { ...g, items: [] });
+  });
   for (const g of nav) {
     g.items.forEach((i, n) => {
       const id = itemId(i);
       if (used.has(id)) return;
       used.add(id);
+      if (renamed.has(id)) i = { ...i, label: renamed.get(id)! };
       const target = out.find((o) => o.key === g.key)!;
       const prev = n > 0 ? target.items.findIndex((x) => itemId(x) === itemId(g.items[n - 1])) : -1;
       if (n === 0) target.items.unshift({ ...i });

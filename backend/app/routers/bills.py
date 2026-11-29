@@ -24,8 +24,8 @@ from app.common import fail, like, page_of, utcnow
 from app.exporting import check_format, table_response
 from app.db import get_db
 from app.deps import Principal, current, require
-from app.enums import BILL_CATEGORIES, BILL_KINDS, BILL_MAX_FILES, BILL_STATUSES, BILL_UNITS, BILL_YEAR_MAX, BILL_YEAR_MIN, REQUEST_STATUSES, VAT_RATES
-from app.models import (BillBudget, Counterparty, LegalEntity, RepairBill, RepairBillFile, RepairBillItem, RequestPart, ServiceRequest, StoredFile, User,
+from app.enums import BILL_CATEGORIES, BUDGET_CATEGORIES, COST_SECTIONS, INSURANCE_DOC_KINDS, BILL_KINDS, BILL_MAX_FILES, BILL_STATUSES, BILL_UNITS, BILL_YEAR_MAX, BILL_YEAR_MIN, REQUEST_STATUSES, VAT_RATES
+from app.models import (BillBudget, Counterparty, DossierDoc, FuelFill, LegalEntity, RepairBill, RepairBillFile, RepairBillItem, RequestPart, ServiceRequest, StoredFile, User,
                         Vehicle)
 from app.registry import org_tz
 from app.routers.dossier import read_uploads, store
@@ -245,25 +245,62 @@ def month_first(month: str) -> dt.date | None:
         return None
 
 
-def budgets(db: Session, p: Principal, month: str, legal_entity_id: int | None) -> dict | None:
-    """Бюджет месяца по категориям: выделено, потрачено (счета категории за месяц, кроме отменённых и убранных в архив), осталось."""
+def month_last(first: dt.date) -> dt.date:
+    return (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
+
+
+def section_of(section: str) -> tuple[str, ...]:
+    if section not in COST_SECTIONS:
+        raise fail(422, "bad_section", "Неизвестный раздел затрат", "section")
+    return COST_SECTIONS[section]
+
+
+def spent_by_code(db: Session, p: Principal, codes, first: dt.date, last: dt.date, legal_entity_id: int | None) -> dict:
+    """Сколько потрачено за месяц по каждой категории раздела. Счета — по дате счёта, кроме отменённых и убранных в архив; топливо — сумма
+    заправок из журнала; к «Страховке и ТО» добавляется стоимость полисов ОСАГО и КАСКО из личных дел техники. None — счета без категории."""
+    spent: dict = {}
+    bill_codes = [c for c in codes if c in BILL_CATEGORIES]
+    sc = p.scope("bills.view")
+    if sc and bill_codes:
+        cond = [sc.cond(RepairBill.legal_entity_id), RepairBill.archived_at.is_(None), RepairBill.status != "cancelled",
+                RepairBill.bill_date >= first, RepairBill.bill_date <= last]
+        if legal_entity_id is not None:
+            cond.append(RepairBill.legal_entity_id == legal_entity_id)
+        cats = or_(RepairBill.category.in_(bill_codes), RepairBill.category.is_(None)) if "parts" in bill_codes else RepairBill.category.in_(bill_codes)
+        spent.update(dict(db.execute(select(RepairBill.category, func.sum(RepairBill.total)).where(*cond, cats).group_by(RepairBill.category)).all()))
+    fsc = p.scope("fuel_fills.view")
+    if "fuel" in codes and fsc:
+        cond = [fsc.cond(FuelFill.legal_entity_id), FuelFill.archived_at.is_(None), FuelFill.fill_date >= first, FuelFill.fill_date <= last]
+        if legal_entity_id is not None:
+            cond.append(FuelFill.legal_entity_id == legal_entity_id)
+        spent["fuel"] = db.scalar(select(func.coalesce(func.sum(FuelFill.amount), 0)).where(*cond)) or 0
+    isc = p.scope("vehicle_files.view")
+    if "insurance_to" in codes and isc:
+        day = func.coalesce(DossierDoc.issued_on, func.date(DossierDoc.created_at))
+        cond = [isc.cond(Vehicle.legal_entity_id), DossierDoc.kind.in_(INSURANCE_DOC_KINDS), DossierDoc.cost.is_not(None), DossierDoc.archived_at.is_(None),
+                day >= first, day <= last]
+        if legal_entity_id is not None:
+            cond.append(Vehicle.legal_entity_id == legal_entity_id)
+        ins = db.scalar(select(func.coalesce(func.sum(DossierDoc.cost), 0)).join(Vehicle, Vehicle.id == DossierDoc.vehicle_id).where(*cond)) or 0
+        spent["insurance_to"] = (spent.get("insurance_to") or 0) + ins
+    return spent
+
+
+def budgets(db: Session, p: Principal, month: str, legal_entity_id: int | None, section: str = "spec") -> dict | None:
+    """Лимит месяца по категориям раздела: выделено, потрачено, осталось. Лимит общий для всех юрлиц."""
     first = month_first(month)
     if first is None:
         return None
-    last = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
-    scope = p.scope("bills.view")
-    cond = [scope.cond(RepairBill.legal_entity_id), RepairBill.archived_at.is_(None), RepairBill.status != "cancelled",
-            RepairBill.bill_date >= first, RepairBill.bill_date <= last]
-    if legal_entity_id is not None:
-        cond.append(RepairBill.legal_entity_id == legal_entity_id)
-    spent = dict(db.execute(select(RepairBill.category, func.sum(RepairBill.total)).where(*cond).group_by(RepairBill.category)).all())
+    codes = section_of(section)
+    spent = spent_by_code(db, p, codes, first, month_last(first), legal_entity_id)
     given = {b.category: b.amount for b in db.scalars(select(BillBudget).where(BillBudget.month == first))}
     items = []
-    for code, label in BILL_CATEGORIES.items():
+    for code in codes:
         g, sp = given.get(code), spent.get(code) or 0
-        items.append({"code": code, "label": label, "budget": money(g) if g is not None else None, "spent": money(sp),
+        items.append({"code": code, "label": BUDGET_CATEGORIES[code], "budget": money(g) if g is not None else None, "spent": money(sp),
                       "left": money((g or 0) - sp) if g is not None else None})
-    return {"month": month, "items": items, "none": money(spent.get(None) or 0), "can_edit": bool(p.scope("bills.edit"))}
+    return {"month": month, "section": section, "items": items, "none": money(spent.get(None) or 0) if section == "spec" else 0,
+            "can_edit": bool(p.scope("bills.edit"))}
 
 
 def lookups(db: Session, rows: list[RepairBill]):
@@ -293,7 +330,7 @@ def meta(p: Principal = Depends(require("bills.view")), db: Session = Depends(ge
     create = p.scope("bills.create")
     ents = [{"id": e.id, "name": e.short_name or e.name} for e in db.scalars(select(LegalEntity).where(LegalEntity.archived_at.is_(None)).order_by(LegalEntity.id))
             if create.allows(e.id)]
-    return {"categories": [{"code": k, "label": v} for k, v in BILL_CATEGORIES.items()],
+    return {"categories": [{"code": k, "label": v, "section": next(sec for sec, codes in COST_SECTIONS.items() if k in codes)} for k, v in BILL_CATEGORIES.items()],
             "statuses": [{"code": k, "label": v} for k, v in BILL_STATUSES.items()], "kinds": [{"code": k, "label": v} for k, v in BILL_KINDS.items()],
             "vat_rates": [{"value": int(k), "label": v} for k, v in VAT_RATES.items()], "units": list(BILL_UNITS), "months": months,
             "month_labels": {m: f"{MONTH_NAMES[int(m[5:]) - 1]} {m[:4]}" for m in months}, "default_month": cur, "entities": ents,
@@ -303,17 +340,20 @@ def meta(p: Principal = Depends(require("bills.view")), db: Session = Depends(ge
 
 @router.get("/bills")
 def list_bills(month: str | None = None, vehicle_id: int | None = None, status: str = "", kind: str = "", q: str = "", legal_entity_id: int | None = None,
-               archived: bool = False, category: str = "", page: int = 1, page_size: int = 50, p: Principal = Depends(require("bills.view")), db: Session = Depends(get_db)):
+               archived: bool = False, category: str = "", section: str = "spec", page: int = 1, page_size: int = 50, p: Principal = Depends(require("bills.view")), db: Session = Depends(get_db)):
     if month is None:
         t = today()
         month = f"{t.year:04d}-{t.month:02d}"
     cond = filters(p, "bills.view", month=month, vehicle_id=vehicle_id, status=status, kind=kind, q=q, legal_entity_id=legal_entity_id, archived=archived,
                    category=category)
+    # раздел затрат: «спецтехника» — её категории и счета без категории, остальные разделы — только свои категории
+    sec = [c for c in section_of(section) if c in BILL_CATEGORIES]
+    cond.append(or_(RepairBill.category.in_(sec), RepairBill.category.is_(None)) if section == "spec" else RepairBill.category.in_(sec))
     rows, total = page_of(db, select(RepairBill).where(*cond).order_by(RepairBill.bill_date.desc(), RepairBill.id.desc()), page, page_size)
     objs = [r[0] for r in rows]
     vehicles, requests, ents, files_n = lookups(db, objs)
     return {"items": [row_out(db, p, b, vehicles, requests, ents, files_n) for b in objs], "total": total, "page": page, "page_size": page_size,
-            "totals": sums(db, cond), "month": month, "budget": budgets(db, p, month, legal_entity_id)}
+            "totals": sums(db, cond), "month": month, "budget": budgets(db, p, month, legal_entity_id, section)}
 
 
 def export_rows(db: Session, cond: list) -> list[RepairBill]:
@@ -543,7 +583,7 @@ def validate(db: Session, p: Principal, v: dict, kind: str, bill: RepairBill | N
     if "category" in v["_given"] or bill is None:
         cat = v.get("category") or None
         if cat is not None and cat not in BILL_CATEGORIES:
-            raise fail(422, "bad_category", "Выберите категорию из списка: запчасти, жидкости или расходники", "category")
+            raise fail(422, "bad_category", "Выберите категорию из списка", "category")
         values["category"] = cat
     return values, items, auto
 
@@ -665,7 +705,7 @@ READ_LABELS = {"number": "номер счёта", "bill_date": "дата счё�
 
 
 @router.post("/bills/auto")
-def auto_bill(files: list[UploadFile] = File(default=[]), note: str = Form(""), legal_entity_id: int | None = Form(default=None),
+def auto_bill(files: list[UploadFile] = File(default=[]), note: str = Form(""), legal_entity_id: int | None = Form(default=None), category: str = Form(""),
               p: Principal = Depends(require("bills.create")), db: Session = Depends(get_db)):
     """Человек прикладывает только файл счёта (PDF, скан, фото) и, если хочет, заметку. Программа читает номер, дату, сумму, НДС,
     поставщика и юрлицо (по ИНН покупателя) и вносит счёт. Если что-то не прочиталось или сумму со скана не удалось подтвердить,
@@ -741,6 +781,8 @@ def auto_bill(files: list[UploadFile] = File(default=[]), note: str = Form(""), 
         return reply(False, f"Такой счёт уже внесён: № {twin.number}.", duplicate={"id": twin.id, "number": twin.number})
 
     body = {"kind": "uploaded", "legal_entity_id": entity, "number": str(found["number"]), "bill_date": found["bill_date"], "total": str(total), "note": note}
+    if category in BILL_CATEGORIES:                     # счёт загружен со страницы раздела затрат: сразу в его категорию
+        body["category"] = category
     for k in SUPPLIER_FIELDS + ("basis", "supplier_id", "vehicle_id", "vat_pct"):
         if found.get(k) not in (None, ""):
             body[k] = found[k]
@@ -840,7 +882,7 @@ def set_category(bid: int, body: CategoryIn, p: Principal = Depends(require("bil
     b = get_bill(db, p, bid, "bills.edit")
     cat = body.category or None
     if cat is not None and cat not in BILL_CATEGORIES:
-        raise fail(422, "bad_category", "Выберите категорию из списка: запчасти, жидкости или расходники", "category")
+        raise fail(422, "bad_category", "Выберите категорию из списка", "category")
     if cat != b.category:
         audit.log(db, p, "bill.update", "bill", b.id, b.legal_entity_id, number=b.number,
                   changes={"category": {"было": BILL_CATEGORIES.get(b.category or "", "—"), "стало": BILL_CATEGORIES.get(cat or "", "—")}})
@@ -855,7 +897,7 @@ def set_budget(body: BudgetIn, p: Principal = Depends(require("bills.edit")), db
     first = month_first(body.month)
     if first is None:
         raise fail(422, "bad_month", "Месяц нужен в виде 2026-11", "month")
-    if body.category not in BILL_CATEGORIES:
+    if body.category not in BUDGET_CATEGORIES:
         raise fail(422, "bad_category", "Неизвестная категория", "category")
     row = db.scalar(select(BillBudget).where(BillBudget.month == first, BillBudget.category == body.category))
     if body.amount in (None, ""):
@@ -867,10 +909,10 @@ def set_budget(body: BudgetIn, p: Principal = Depends(require("bills.edit")), db
             row.amount, row.updated_by_id = amount, p.id
         else:
             db.add(BillBudget(month=first, category=body.category, amount=amount, updated_by_id=p.id))
-    audit.log(db, p, "bill.budget", "bill_budget", None, None, month=body.month, category=BILL_CATEGORIES[body.category],
+    audit.log(db, p, "bill.budget", "bill_budget", None, None, month=body.month, category=BUDGET_CATEGORIES[body.category],
               amount=str(body.amount or ""))
     db.commit()
-    return budgets(db, p, body.month, None)
+    return budgets(db, p, body.month, None, next((k for k, v in COST_SECTIONS.items() if body.category in v), "spec"))
 
 
 @router.post("/bills/{bid}/status")

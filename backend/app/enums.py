@@ -167,7 +167,12 @@ REQUEST_PARTS_OPEN = ("new", "diagnostics", "approval", "in_progress", "waiting_
 BILL_KINDS = {"issued": "Выписан в программе", "uploaded": "Получен от поставщика"}
 BILL_STATUSES = {"unpaid": "Не оплачен", "paid": "Оплачен", "cancelled": "Отменён"}
 # категории счетов: на каждую директор выделяет бюджет на месяц, счета категории вычитаются из него
-BILL_CATEGORIES = {"parts": "Запчасти", "fluids": "Жидкости", "consumables": "Расходники"}
+BILL_CATEGORIES = {"parts": "Запчасти", "fluids": "Жидкости", "consumables": "Расходники",
+                   "insurance_to": "Страховка и ТО",
+                   "trimmers": "Триммеры и их ТО", "tools": "Ручной инструмент и перчатки", "bags": "Мешки"}
+# разделы затрат: у каждого свои окошки с лимитом на месяц. «Топливо» — не категория счёта: оно берётся из журнала заправок
+COST_SECTIONS = {"spec": ("parts", "fluids", "consumables"), "fuel": ("fuel", "insurance_to"), "uds": ("trimmers", "tools", "bags")}
+BUDGET_CATEGORIES = {**BILL_CATEGORIES, "fuel": "Топливо"}
 BILL_MAX_ITEMS = 100
 BILL_MAX_FILES = 10
 REPAIR_PHOTO_MAX = 20                # фото к одному результату ремонта

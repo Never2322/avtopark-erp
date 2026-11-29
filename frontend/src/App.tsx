@@ -58,6 +58,7 @@ import { Stock } from "./pages/Stock";
 import { StockMoves } from "./pages/StockMoves";
 import { ReportsIndex, ReportView } from "./pages/Reports";
 import { GarbageSalary } from "./pages/GarbageSalary";
+import { FuelCosts } from "./pages/FuelCosts";
 import { Expenses } from "./pages/Expenses";
 import { VehicleCosts } from "./pages/VehicleCosts";
 
@@ -122,6 +123,8 @@ export function App() {
         <Route path="stock/moves" element={<Guard any={["stock_moves.view"]}><StockMoves /></Guard>} />
         <Route path="reports" element={<Guard any={["reports.view"]}><ReportsIndex /></Guard>} />
         <Route path="reports/garbage_salary" element={<Navigate to="/garbage-salary" replace />} />
+        <Route path="fuel-costs" element={<Guard any={["fuel_fills.view", "bills.view", "vehicle_files.view"]}><FuelCosts /></Guard>} />
+        <Route path="uds-costs" element={<Guard any={["bills.view"]}><Bills section="uds" /></Guard>} />
         <Route path="garbage-salary" element={<Guard any={["worklog.view"]}><GarbageSalary /></Guard>} />
         <Route path="reports/:name" element={<Guard any={["reports.view"]}><ReportView /></Guard>} />
         <Route path="expenses" element={<Guard any={["reports.money"]}><Expenses /></Guard>} />

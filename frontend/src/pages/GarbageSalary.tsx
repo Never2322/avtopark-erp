@@ -2,16 +2,16 @@
 // за тонну, которую можно проставить прямо в строке; за день = тонны × ставка. «Итог за месяц» собирается сам из первой таблицы.
 import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, ChevronLeft, ChevronRight, Sigma, Wallet } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Sigma, UserPlus, Wallet, X } from "lucide-react";
 import { get, post, put, errorText } from "../api";
 import { fmtDate, fmtMoney, fmtNum, todayIso } from "../format";
 import { useEntityParam, useUrlState } from "../hooks";
 import { Alert, Badge, Button, Card, Empty, PageHeader, QueryState, useToast } from "../ui";
 
-interface Person { employee_id: number; name: string; role: "driver" | "loader"; trips: number; tons: number; pending: number; rate: number | null; rate_source: "day" | "tariff" | ""; tariff: string; sum: number }
+interface Person { employee_id: number; name: string; role: "driver" | "loader"; trips: number; tons: number; pending: number; rate: number | null; rate_source: "day" | "tariff" | ""; tariff: string; sum: number; manual?: boolean }
 interface Day { date: string; vehicle_id: number; vehicle: string; legal_entity_id: number; trips: number; tons: number; pending: number; people: Person[]; sum: number }
 interface MonthRow { employee_id: number; name: string; roles: ("driver" | "loader")[]; days: number; trips: number; tons: number; sum: number; no_rate: number }
-interface Data { days: Day[]; month: MonthRow[]; total: number; tons: number; trips: number; pending: number; month_key: string; title: string; can_edit: boolean }
+interface Data { days: Day[]; month: MonthRow[]; total: number; tons: number; trips: number; pending: number; month_key: string; title: string; can_edit: boolean; people?: { id: number; name: string; position: string }[] }
 
 const ROLE = { driver: "Водитель", loader: "Грузчик" } as const;
 const shiftMonth = (m: string, delta: number) => { const [y, mo] = m.split("-").map(Number); const n = y * 12 + mo - 1 + delta; return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, "0")}`; };
@@ -36,6 +36,21 @@ function RateCell({ day, p, can, onSave }: { day: Day; p: Person; can: boolean; 
   );
 }
 
+/** Вписать сотрудника в экипаж на этот день: например, грузчика, которого закрепили за машиной позже. */
+function AddToCrew({ day, people, onAdd }: { day: Day; people: { id: number; name: string; position: string }[]; onAdd: (employeeId: number) => Promise<unknown> }) {
+  const [open, setOpen] = useState(false);
+  const inCrew = new Set(day.people.map((x) => x.employee_id));
+  const free = people.filter((x) => !inCrew.has(x.id));
+  if (!open) return <button type="button" className="gs-add" onClick={() => setOpen(true)} title="Вписать грузчика в экипаж на этот день"><UserPlus size={14} aria-hidden /> В экипаж</button>;
+  return (
+    <select className="input compact gs-add-select" autoFocus aria-label={`Кого вписать в экипаж ${day.vehicle} на ${fmtDate(day.date)}`} defaultValue=""
+      onBlur={() => setOpen(false)} onChange={(e) => { const id = Number(e.target.value); if (id) onAdd(id).finally(() => setOpen(false)); }}>
+      <option value="" disabled>Выберите сотрудника</option>
+      {free.map((x) => <option key={x.id} value={x.id}>{x.name}{x.position ? ` — ${x.position}` : ""}</option>)}
+    </select>
+  );
+}
+
 export function GarbageSalary() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -50,6 +65,11 @@ export function GarbageSalary() {
   const saveRate = (day: Day, p: Person, rate: string) =>
     put<Data>(`/garbage-salary/rate${entity ? `?legal_entity_id=${entity}` : ""}`, { date: day.date, vehicle_id: day.vehicle_id, employee_id: p.employee_id, rate: rate || null })
       .then((r) => qc.setQueryData(key, { ...d, ...r }))
+      .catch((e) => toast.error(errorText(e)));
+  const qs = entity ? `?legal_entity_id=${entity}` : "";
+  const crew = (day: Day, employeeId: number, remove = false) =>
+    post<Data>(`/garbage-salary/crew${remove ? "/remove" : ""}${qs}`, { date: day.date, vehicle_id: day.vehicle_id, employee_id: employeeId })
+      .then((r) => { qc.setQueryData(key, { ...d, ...r }); toast.success(remove ? "Убран из экипажа" : "Вписан в экипаж"); })
       .catch((e) => toast.error(errorText(e)));
   const fill = useMutation({
     mutationFn: () => post<Data & { changed: number }>(`/garbage-salary/rates${entity ? `?legal_entity_id=${entity}` : ""}`, { month, role: bulk.role, rate: bulk.rate, only_empty: true }),
@@ -102,8 +122,15 @@ export function GarbageSalary() {
                         {day.people.map((p, i) => (
                           <tr key={p.employee_id} className={i === 0 ? "gs-first" : ""}>
                             {i === 0 && <td rowSpan={day.people.length} className="nowrap"><strong>{fmtDate(day.date)}</strong></td>}
-                            {i === 0 && <td rowSpan={day.people.length}>{day.vehicle}{day.pending > 0 && <div className="muted small">{day.pending} без веса</div>}</td>}
-                            <td><span className="gs-name">{p.name}</span> <Badge tone={p.role === "driver" ? "info" : "neutral"}>{ROLE[p.role]}</Badge></td>
+                            {i === 0 && (
+                              <td rowSpan={day.people.length}>{day.vehicle}{day.pending > 0 && <div className="muted small">{day.pending} без веса</div>}
+                                {d.can_edit && d.people && <div><AddToCrew day={day} people={d.people} onAdd={(id) => crew(day, id)} /></div>}</td>
+                            )}
+                            <td><span className="gs-name">{p.name}</span> <Badge tone={p.role === "driver" ? "info" : "neutral"}>{ROLE[p.role]}</Badge>
+                              {p.manual && d.can_edit && (
+                                <button type="button" className="gs-del" onClick={() => crew(day, p.employee_id, true)} aria-label={`Убрать ${p.name} из экипажа на ${fmtDate(day.date)}`}
+                                  title="Вписан вручную на этот день. Убрать"><X size={13} aria-hidden /></button>
+                              )}</td>
                             <td className="num">{p.trips}</td>
                             <td className="num">{fmtNum(p.tons, 2)}</td>
                             <td className="num"><RateCell day={day} p={p} can={d.can_edit} onSave={(r) => saveRate(day, p, r)} /></td>

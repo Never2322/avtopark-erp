@@ -40,7 +40,7 @@ function preview(rows: PartRow[], pct: number) {
   return { total: r2(total), vat: r2(vat) };
 }
 
-function Body({ edit, meta, prefill, kind: kind0 }: { edit?: Detail; meta: BillMeta; prefill?: Prefill; kind: "issued" | "uploaded" }) {
+function Body({ edit, meta, prefill, kind: kind0, category: cat0 = "" }: { edit?: Detail; meta: BillMeta; prefill?: Prefill; kind: "issued" | "uploaded"; category?: string }) {
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -57,7 +57,7 @@ function Body({ edit, meta, prefill, kind: kind0 }: { edit?: Detail; meta: BillM
     basis: edit?.basis ?? prefill?.basis ?? hf.basis ?? "", vehicle_id: String(edit?.vehicle_id ?? prefill?.vehicle_id ?? hf.vehicle_id ?? ""), request_id: String(edit?.request_id ?? prefill?.request_id ?? ""),
     legal_entity_id: String(edit?.legal_entity_id ?? prefill?.legal_entity_id ?? hf.legal_entity_id ?? (handoff?.legalEntityId || (meta.entities.length === 1 ? meta.entities[0].id : meta.entities.some((x) => x.id === entityId) ? entityId : ""))),
     vat_pct: String(edit?.vat_pct ?? hf.vat_pct ?? 22), total: edit ? String(edit.total).replace(".", ",") : hf.total != null ? String(hf.total).replace(".", ",") : "", vat: !edit && hf.vat != null ? String(hf.vat).replace(".", ",") : "",
-    paid: false, paid_date: "", note: edit?.note ?? handoff?.note ?? "", category: edit?.category ?? "",
+    paid: false, paid_date: "", note: edit?.note ?? handoff?.note ?? "", category: edit?.category ?? cat0,
   });
   const [rows, setRows] = useState<PartRow[]>(() =>
     edit?.items.length ? edit.items.map((i) => ({ name: i.name, article: i.article, qty: i.qty_text, unit: i.unit, price: String(i.price).replace(".", ",") }))
@@ -192,7 +192,9 @@ function Body({ edit, meta, prefill, kind: kind0 }: { edit?: Detail; meta: BillM
               <Field label="Категория" error={e.category} hint="Из бюджета этой категории на месяц вычтется сумма счёта">
                 <select className="input" value={f.values.category} onChange={(ev) => f.set("category", ev.target.value)}>
                   <option value="">Без категории</option>
-                  {meta.categories.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                  <optgroup label="Спецтехника">{meta.categories.filter((c) => c.section === "spec").map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}</optgroup>
+                  <optgroup label="Топливо">{meta.categories.filter((c) => c.section === "fuel").map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}</optgroup>
+                  <optgroup label="УДС">{meta.categories.filter((c) => c.section === "uds").map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}</optgroup>
                 </select>
               </Field>
               <Field label="Машина" error={e.vehicle_id} hint="Если счёт относится к конкретной машине">
@@ -297,7 +299,7 @@ export function BillForm() {
   return (
     <>
       {request && prefill.error && <Alert tone="warning">Обращение не найдено или по нему нельзя вносить счета: форма открыта без заготовки.</Alert>}
-      <Body key={`${kind}-${request}`} meta={meta.data} prefill={prefill.data} kind={kind} />
+      <Body key={`${kind}-${request}`} meta={meta.data} prefill={prefill.data} kind={kind} category={meta.data.categories.some((c) => c.code === sp.get("category")) ? sp.get("category")! : ""} />
     </>
   );
 }

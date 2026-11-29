@@ -9,7 +9,7 @@ import { fmtDate, fmtDateTime, fmtMoney, fmtNum, todayIso } from "../format";
 import { useEntityParam, useUrlState } from "../hooks";
 import { Alert, Button, Card, Empty, Field, Modal, PageHeader, QueryState, useToast } from "../ui";
 
-interface ReportItem { name: string; title: string; period: "month" | "range" | "year12" | "day"; money: boolean; desc: string }
+interface ReportItem { name: string; title: string; period: "month" | "range" | "year12" | "day" | "months"; money: boolean; desc: string }
 interface Cell { key: string; label: string; kind: string }
 type Value = string | number | null;
 interface Tbl { columns: Cell[]; rows: Value[][]; totals: Value[] | null }
@@ -17,7 +17,7 @@ interface Extra extends Tbl { title: string }
 interface ChartData { labels: string[]; values: number[]; unit: string; titles: string[] }
 interface ReportData {
   name: string; title: string; note: string; money: boolean; hidden: string[]; legal_entity_id: number | null;
-  period: { kind: "month" | "range" | "year12" | "day"; from: string; to: string; month: string };
+  period: { kind: "month" | "range" | "year12" | "day" | "months"; from: string; to: string; month: string; n?: number | null };
   table: Tbl; chart: ChartData | null; extras: Extra[]; can: { export: boolean };
   day_rows?: { employee_id: number | null; can_edit: boolean; kind: string }[];
   matrix?: Matrix | null; table_title?: string;
@@ -231,7 +231,7 @@ function KindDialog({ who, employeeId, date, kind, onClose }: { who: string; emp
 
 /* ---------------- список отчётов ---------------- */
 
-const PERIOD_TEXT = { month: "За месяц", range: "За выбранные даты", year12: "12 месяцев", day: "За один день" };
+const PERIOD_TEXT = { month: "За месяц", range: "За выбранные даты", year12: "12 месяцев", day: "За один день", months: "От 1 до 12 месяцев" };
 const shiftDay = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 export function ReportsIndex() {
@@ -266,10 +266,10 @@ export function ReportView() {
   const { name = "" } = useParams();
   const entity = useEntityParam();
   const today = todayIso();
-  const [s, setS] = useUrlState({ month: "", from: "", to: "" });
+  const [s, setS] = useUrlState({ month: "", from: "", to: "", n: "" });
   const q = useQuery({
-    queryKey: ["report", name, entity, s.month, s.from, s.to],
-    queryFn: () => get<ReportData>(`/reports/${name}`, { legal_entity_id: entity, month: s.month, from: s.from, to: s.to }),
+    queryKey: ["report", name, entity, s.month, s.from, s.to, s.n],
+    queryFn: () => get<ReportData>(`/reports/${name}`, { legal_entity_id: entity, month: s.month, from: s.from, to: s.to, n: s.n || undefined }),
     placeholderData: (p) => (p && p.name === name ? p : undefined), retry: false,
   });
   const list = useQuery({ queryKey: ["reports"], queryFn: () => get<{ items: ReportItem[] }>("/reports") });
@@ -278,7 +278,7 @@ export function ReportView() {
   const month = s.month || d?.period.month || today.slice(0, 7);
   const from = s.from || d?.period.from || (kind === "day" ? today : `${today.slice(0, 4)}-01-01`);
   const to = s.to || d?.period.to || today;
-  const exportParams = d ? { legal_entity_id: entity, ...(d.period.kind === "range" ? { from: d.period.from, to: d.period.to } : d.period.kind === "day" ? { from: d.period.from } : { month: d.period.month }) } : {};
+  const exportParams = d ? { legal_entity_id: entity, ...(d.period.kind === "range" ? { from: d.period.from, to: d.period.to } : d.period.kind === "day" ? { from: d.period.from } : d.period.kind === "months" ? { month: d.period.month, n: d.period.n ?? undefined } : { month: d.period.month }) } : {};
   const badPeriod = q.error instanceof ApiError && q.error.code === "bad_period";
   const [pend, setPend] = useState<{ row: number; kind: "work" | "repair" } | null>(null);
   const dayCell = (c: Cell, i: number): ReactNode | null => {
@@ -328,7 +328,13 @@ export function ReportView() {
           ) : (
             <>
               <Button size="sm" icon={ChevronLeft} aria-label="Предыдущий месяц" onClick={() => setS({ month: shiftMonth(month, -1) })} />
-              <label className="row" style={{ gap: 6 }}><span className="muted small">{kind === "year12" ? "Последний месяц" : "Месяц"}</span>
+              {kind === "months" && (
+                <label className="row" style={{ gap: 6 }}><span className="muted small">Сколько месяцев</span>
+                  <select className="input compact" aria-label="Сколько месяцев" value={s.n || String(d?.period.n ?? 12)} onChange={(e) => setS({ n: e.target.value })}>
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((k) => <option key={k} value={k}>{k}</option>)}
+                  </select></label>
+              )}
+              <label className="row" style={{ gap: 6 }}><span className="muted small">{kind === "year12" || kind === "months" ? "Последний месяц" : "Месяц"}</span>
                 <input className="input compact" type="month" aria-label="Месяц" value={month} onChange={(e) => e.target.value && setS({ month: e.target.value })} /></label>
               <Button size="sm" icon={ChevronRight} aria-label="Следующий месяц" onClick={() => setS({ month: shiftMonth(month, 1) })} />
               <Button size="sm" onClick={() => setS({ month: today.slice(0, 7) })}>Текущий месяц</Button>

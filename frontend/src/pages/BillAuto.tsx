@@ -11,7 +11,7 @@ import type { BillMeta } from "./Bills";
 
 const MAX_FILES = 10;
 
-export function BillAuto({ meta, entity, onClose }: { meta: BillMeta; entity?: number; onClose: () => void }) {
+export function BillAuto({ meta, entity, onClose, category = "" }: { meta: BillMeta; entity?: number; onClose: () => void; category?: string }) {
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -28,6 +28,7 @@ export function BillAuto({ meta, entity, onClose }: { meta: BillMeta; entity?: n
       files.forEach((x) => fd.append("files", x));
       fd.append("note", note);
       if (legal) fd.append("legal_entity_id", legal);
+      if (category) fd.append("category", category);
       return api<AutoResult>("POST", "/bills/auto", fd);
     },
     onSuccess: (r) => {
@@ -48,7 +49,7 @@ export function BillAuto({ meta, entity, onClose }: { meta: BillMeta; entity?: n
         message: r.note || (what ? `Не удалось прочитать: ${what}. Впишите это и нажмите «Внести счёт».` : "Проверьте данные и нажмите «Внести счёт»."),
       });
       onClose();
-      nav("/bills/new?kind=uploaded");
+      nav(`/bills/new?kind=uploaded${category ? `&category=${category}` : ""}`);
     },
     onError: (e: any) => setError(e.message || "Не получилось отправить счёт"),
   });

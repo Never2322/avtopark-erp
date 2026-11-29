@@ -17,8 +17,8 @@ from sqlalchemy.orm import Session, aliased
 
 from app.common import fail
 from app.deps import Principal, Scope
-from app.enums import BILL_CATEGORIES, EFFECTIVE_STATES, FINE_PAYERS, INSURANCE_DOC_KINDS, REQUEST_STATUSES, VEHICLE_STATUSES, status_now
-from app.models import (Counterparty, DossierDoc, Employee, Fine, LegalEntity, FuelFill, MiscExpense, Order, Rental, RepairBill, ServiceRequest, StockMove, Trip, Vehicle,
+from app.enums import BILL_CATEGORIES, BUDGET_CATEGORIES, COST_SECTIONS, EFFECTIVE_STATES, FINE_PAYERS, INSURANCE_DOC_KINDS, REQUEST_STATUSES, VEHICLE_STATUSES, status_now
+from app.models import (BillBudget, Counterparty, DossierDoc, Employee, Fine, LegalEntity, FuelFill, MiscExpense, Order, Rental, RepairBill, ServiceRequest, StockMove, Trip, Vehicle,
                         VehicleFinance, VehicleReading, VehicleStatusHistory, VehicleType, Waybill, WeighTicket, WorkLog)
 from app.services import payroll as pay
 from app.registry import _vehicle_label
@@ -193,54 +193,6 @@ def value_at(series: dict, vid: int, at: dt.datetime) -> float | None:
     return s[1][i - 1] if i > 0 else None
 
 
-MILEAGE_DAYS_MAX = 62          # дольше — таблица «по дням» не помещается, остаётся только итог по машинам
-
-
-def report_mileage(c: Ctx) -> dict:
-    """Пробег за период, как отчёт по топливу: по каждой машине показание на начало и конец, сколько проехала, сколько дней ездила,
-    в среднем за день. У техники с моточасами — то же в моточасах. Ниже — пробег по каждому дню (по всем машинам и по каждой)."""
-    vehicles = load_vehicles(c)
-    ids = [v.id for v in vehicles]
-    km = km_series(c, ids, c.end)
-    hrs = km_series(c, ids, c.end, "engine_hours")
-    days = [c.d_from + dt.timedelta(days=i) for i in range((c.d_to - c.d_from).days + 1)]
-    cols = [Col("name", "Машина"), Col("km_from", "Спидометр на начало, км", "dec"), Col("km_to", "Спидометр на конец, км", "dec"),
-            Col("km", "Пробег, км", "dec", True), Col("km_days", "Дней ездила", "int", True), Col("km_avg", "В среднем за день, км", "dec"),
-            Col("h", "Моточасы за период", "dec", True), Col("h_days", "Дней работала (м/ч)", "int", True)]
-    rows, per_day, per_day_n, by_vehicle = [], {d: 0.0 for d in days}, {d: 0 for d in days}, []
-    for v in vehicles:
-        daily = [km_between(km, v.id, day_start(d), day_start(d + dt.timedelta(days=1))) for d in days]
-        hdaily = [km_between(hrs, v.id, day_start(d), day_start(d + dt.timedelta(days=1))) for d in days]
-        total = km_between(km, v.id, c.start, c.end)
-        moving = sum(1 for x in daily if x > 0)
-        row = {"name": label(v), "km_from": value_at(km, v.id, c.start), "km_to": value_at(km, v.id, c.end), "km": total,
-               "km_days": moving, "km_avg": round(total / moving, 1) if moving else None,
-               "h": km_between(hrs, v.id, c.start, c.end), "h_days": sum(1 for x in hdaily if x > 0)}
-        if row["km_from"] is None and row["km_to"] is None and not row["h"]:
-            continue                                    # нет ни одного показания — машину в отчёт не берём
-        if not active(row, v, ["km", "h"]):
-            continue
-        rows.append(row)
-        for d, x in zip(days, daily):
-            per_day[d] += x
-            per_day_n[d] += 1 if x > 0 else 0
-        if total > 0:
-            by_vehicle.append((v, daily))
-    tbl = table(cols, rows)
-    extras = []
-    if len(days) <= MILEAGE_DAYS_MAX:
-        extras.append(extra("Пробег по дням, км", [{"key": "d", "label": "День", "kind": "date"}, {"key": "km", "label": "Всего, км", "kind": "dec", "sum": True},
-                                                  {"key": "n", "label": "Машин ездило", "kind": "int"}]
-                            + [{"key": f"v{v.id}", "label": v.plate, "kind": "dec", "sum": True} for v, _ in by_vehicle],
-                            [[d.isoformat(), round(per_day[d], 1), per_day_n[d]] + [daily[i] or None for _, daily in by_vehicle] for i, d in enumerate(days)],
-                            c, total_label=True))
-    else:
-        c.hide(f"Таблица «по дням» показывается за период не длиннее {MILEAGE_DAYS_MAX} дней")
-    ch = chart([d.strftime("%d.%m") for d in days], [per_day[d] for d in days], "км") if len(days) <= MILEAGE_DAYS_MAX else None
-    return {"title": "Пробег за период", "table": tbl, "chart": ch, "extras": extras,
-            "note": "Пробег — разница показаний спидометра на конец и на начало периода (за день — на конец и начало дня). Если до начала "
-                    "периода показаний не было, счёт идёт от первого показания в периоде. «Дней ездила» — дни, в которые спидометр вырос. "
-                    "Моточасы считаются так же, по показаниям моточасов."}
 
 
 # ---------------------------------------------------------------- топливо
@@ -1265,11 +1217,188 @@ def tonnage_report(c: Ctx, garbage: bool) -> dict:
     return {"title": f"{title} за {MONTHS_RU[c.d_from.month - 1]} {c.d_from.year}", "table": table(cols, rows), "chart": ch, "extras": extras, "note": note}
 
 
+
+# ---------------------------------------------------------------- отчёты на 1–12 месяцев
+
+def period_months(c: Ctx) -> list[tuple[int, int]]:
+    """Месяцы выбранного периода (от 1 до 12), от старого к новому."""
+    out, y, m = [], c.d_from.year, c.d_from.month
+    while (y, m) <= (c.d_to.year, c.d_to.month):
+        out.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def period_title(c: Ctx, months: list[tuple[int, int]]) -> str:
+    (y1, m1), (y2, m2) = months[0], months[-1]
+    if len(months) == 1:
+        return f"{MONTHS_RU[m1 - 1]} {y1}"
+    return f"{MONTHS_RU[m1 - 1]} {y1} — {MONTHS_RU[m2 - 1]} {y2} ({len(months)} мес.)"
+
+
+def report_section_costs(section: str, title: str):
+    """Отчёт по разделу затрат (точно как вкладка: счета по категориям и лимиты), за 1–12 месяцев."""
+    def build(c: Ctx) -> dict:
+        sc = c.money
+        months = period_months(c)
+        keys = [f"{y}-{m:02d}" for y, m in months]
+        codes = [k for k in COST_SECTIONS[section] if k in BILL_CATEGORIES]
+        with_none = section == "spec"
+        cats = codes + (["none"] if with_none else [])
+        labels = {**BILL_CATEGORIES, "none": "Без категории"}
+        if not sc:
+            c.hide("Суммы счетов: нет права видеть деньги в отчётах")
+            return {"title": f"{title} за {period_title(c, months)}", "table": table([Col("m", "Месяц")], []), "chart": None, "extras": [], "note": ""}
+        cond = [sc.cond(RepairBill.legal_entity_id), RepairBill.archived_at.is_(None), RepairBill.status != "cancelled",
+                RepairBill.bill_date >= c.d_from, RepairBill.bill_date <= c.d_to]
+        cond.append(RepairBill.category.in_(codes) | RepairBill.category.is_(None) if with_none else RepairBill.category.in_(codes))
+        bills = list(c.db.scalars(select(RepairBill).where(*cond).order_by(RepairBill.bill_date, RepairBill.id)))
+        by_m: dict[tuple[str, str], float] = {}
+        by_v: dict[tuple[int | None, str], float] = {}
+        for b in bills:
+            k = (b.bill_date.strftime("%Y-%m"), b.category or "none")
+            by_m[k] = by_m.get(k, 0.0) + float(b.total)
+            kv = (b.vehicle_id, b.category or "none")
+            by_v[kv] = by_v.get(kv, 0.0) + float(b.total)
+        # по месяцам: сколько потрачено по каждой категории
+        cols = [Col("m", "Месяц")] + [Col(k, f"{labels[k]}, ₽", "money", True) for k in cats] + [Col("sum", "Всего, ₽", "money", True)]
+        rows = []
+        for (y, m), key in zip(months, keys):
+            row = {"m": f"{MONTHS_RU[m - 1].capitalize()} {y}"}
+            for k in cats:
+                row[k] = fl(by_m.get((key, k)))
+            row["sum"] = fl(sum(row[k] for k in cats))
+            rows.append(row)
+        tbl = table(cols, rows)
+        extras = []
+        # лимит и остаток — как окошки на вкладке
+        firsts = [dt.date(y, m, 1) for y, m in months]
+        given = {(b.month, b.category): float(b.amount) for b in c.db.scalars(select(BillBudget).where(BillBudget.month.in_(firsts), BillBudget.category.in_(codes)))}
+        bcols = [{"key": "m", "label": "Месяц", "kind": "text"}]
+        for k in codes:
+            bcols += [{"key": f"{k}_b", "label": f"{labels[k]}: лимит, ₽", "kind": "money", "sum": True},
+                      {"key": f"{k}_s", "label": f"{labels[k]}: потрачено, ₽", "kind": "money", "sum": True},
+                      {"key": f"{k}_l", "label": f"{labels[k]}: осталось, ₽", "kind": "money", "sum": True}]
+        brows = []
+        for (y, m), key, first in zip(months, keys, firsts):
+            r = [f"{MONTHS_RU[m - 1].capitalize()} {y}"]
+            for k in codes:
+                g, sp = given.get((first, k)), by_m.get((key, k), 0.0)
+                r += [fl(g) if g is not None else None, fl(sp), fl(g - sp) if g is not None else None]
+            brows.append(r)
+        extras.append(extra("Лимит и остаток по месяцам", bcols, brows, c, True))
+        # по машинам
+        vids = sorted({vid for vid, _ in by_v if vid is not None})
+        vnames = {v.id: label(v) for v in c.db.scalars(select(Vehicle).where(Vehicle.id.in_(vids)))} if vids else {}
+        vcols = [{"key": "v", "label": "Машина", "kind": "text"}] + [{"key": k, "label": f"{labels[k]}, ₽", "kind": "money", "sum": True} for k in cats] \
+            + [{"key": "sum", "label": "Всего, ₽", "kind": "money", "sum": True}]
+        vrows = []
+        for vid in [*vids, None]:
+            vals = [fl(by_v.get((vid, k))) for k in cats]
+            if any(vals):
+                vrows.append([vnames.get(vid, "") if vid is not None else "Без машины", *vals, fl(sum(vals))])
+        vrows.sort(key=lambda r: (r[0] == "Без машины", -r[-1]))
+        extras.append(extra("По машинам", vcols, vrows, c, True))
+        # все счета — то, что видно в списке на вкладке
+        lcols = [{"key": "d", "label": "Дата", "kind": "date"}, {"key": "n", "label": "№ счёта", "kind": "text"}, {"key": "s", "label": "Поставщик", "kind": "text"},
+                 {"key": "c", "label": "Категория", "kind": "text"}, {"key": "v", "label": "Машина", "kind": "text"}, {"key": "st", "label": "Состояние", "kind": "text"},
+                 {"key": "a", "label": "Сумма, ₽", "kind": "money", "sum": True}]
+        all_vids = {b.vehicle_id for b in bills if b.vehicle_id}
+        allnames = {v.id: label(v) for v in c.db.scalars(select(Vehicle).where(Vehicle.id.in_(all_vids)))} if all_vids else {}
+        from app.enums import BILL_STATUSES
+        lrows = [[b.bill_date.isoformat(), b.number, b.supplier_name or b.basis, labels[b.category or "none"], allnames.get(b.vehicle_id, ""),
+                  BILL_STATUSES[b.status], fl(b.total)] for b in reversed(bills)]
+        extras.append(extra("Все счета", lcols, lrows, c, True))
+        totals = [r["sum"] for r in rows]
+        return {"title": f"{title} за {period_title(c, months)}", "table": tbl,
+                "chart": chart([month_label(y, m) for y, m in months], totals, "₽"), "extras": extras,
+                "note": "Точно как на вкладке: счета по дате счёта, кроме отменённых и убранных в архив, по категориям"
+                        + (" (и счета без категории)" if with_none else "") + ". Лимит — сумма, вписанная в окошко на месяц. "
+                        "Ниже — лимит и остаток, траты по машинам и все счета списком."}
+    return build
+
+
+def report_mileage_fuel(c: Ctx) -> dict:
+    """Пробег и топливо за 1–12 месяцев: по каждой машине пробег, литры и рубли, по месяцам отдельными листами."""
+    vehicles = load_vehicles(c)
+    ids = [v.id for v in vehicles]
+    months = period_months(c)
+    keys = [f"{y}-{m:02d}" for y, m in months]
+    km = km_series(c, ids, c.end)
+    hrs = km_series(c, ids, c.end, "engine_hours")
+    fsc = c.sc("fuel_fills.view")
+    money = c.money
+    if not fsc:
+        c.hide("Топливо: нет права видеть журнал заправок")
+    elif not money:
+        c.hide("Топливо в рублях: нет права видеть деньги в отчётах")
+    liters: dict[tuple[int, str], float] = {}
+    rub: dict[tuple[int, str], float] = {}
+    fills: dict[int, int] = {}
+    if fsc and ids:
+        for vid, d, l, a, ent in c.db.execute(select(FuelFill.vehicle_id, FuelFill.fill_date, FuelFill.liters, FuelFill.amount, FuelFill.legal_entity_id).where(
+                FuelFill.vehicle_id.in_(ids), FuelFill.archived_at.is_(None), fsc.cond(FuelFill.legal_entity_id),
+                FuelFill.fill_date >= c.d_from, FuelFill.fill_date <= c.d_to)):
+            k = (vid, d.strftime("%Y-%m"))
+            liters[k] = liters.get(k, 0.0) + float(l)
+            fills[vid] = fills.get(vid, 0) + 1
+            if money and money.allows(ent):
+                rub[k] = rub.get(k, 0.0) + float(a or 0)
+    bounds = [(day_start(month_bounds(y, m)[0]), day_start(month_bounds(y, m)[1] + dt.timedelta(days=1))) for y, m in months]
+    per_v_km: dict[int, list[float]] = {}
+    rows = []
+    for v in vehicles:
+        mk = [km_between(km, v.id, a, b) for a, b in bounds]
+        total_km = km_between(km, v.id, c.start, c.end)
+        lit = sum(liters.get((v.id, k), 0.0) for k in keys)
+        r = sum(rub.get((v.id, k), 0.0) for k in keys)
+        row = {"name": label(v), "km": round(total_km, 1), "h": km_between(hrs, v.id, c.start, c.end), "liters": round(lit, 1), "rub": fl(r),
+               "per100": round(lit / total_km * 100, 1) if total_km > 0 and lit else None, "fills": fills.get(v.id, 0)}
+        if not (row["km"] or row["h"] or row["liters"]):
+            continue
+        rows.append(row)
+        per_v_km[v.id] = mk
+    has_h = any(r["h"] for r in rows)
+    cols = [Col("name", "Машина"), Col("km", "Пробег, км", "dec", True), Col("h", "Моточасы", "dec", True, has_h),
+            Col("liters", "Топливо, л", "dec", True, bool(fsc)), Col("rub", "Топливо, ₽", "money", True, bool(fsc and money)),
+            Col("per100", "Расход, л/100 км", "dec", False, bool(fsc)), Col("fills", "Заправок", "int", True, bool(fsc))]
+    tbl = table(cols, rows)
+    shown = [v for v in vehicles if v.id in per_v_km]
+    mcols = [{"key": "v", "label": "Машина", "kind": "text"}] + [{"key": k, "label": month_label(y, m), "kind": "dec", "sum": True} for (y, m), k in zip(months, keys)] \
+        + [{"key": "sum", "label": "Всего", "kind": "dec", "sum": True}]
+    extras = [extra("Пробег по месяцам, км", mcols, [[label(v), *[round(x, 1) for x in per_v_km[v.id]], round(sum(per_v_km[v.id]), 1)] for v in shown], c, True)]
+    if fsc:
+        extras.append(extra("Топливо по месяцам, л", mcols, [[label(v), *[round(liters.get((v.id, k), 0.0), 1) for k in keys],
+                                                              round(sum(liters.get((v.id, k), 0.0) for k in keys), 1)] for v in shown], c, True))
+        if money:
+            rcols = [{**col, "kind": "money"} if col["key"] != "v" else col for col in mcols]
+            extras.append(extra("Топливо по месяцам, ₽", rcols, [[label(v), *[fl(rub.get((v.id, k))) for k in keys], fl(sum(rub.get((v.id, k), 0.0) for k in keys))]
+                                                                 for v in shown], c, True))
+    tcols = [{"key": "m", "label": "Месяц", "kind": "text"}, {"key": "km", "label": "Пробег, км", "kind": "dec", "sum": True}]
+    if fsc:
+        tcols.append({"key": "l", "label": "Топливо, л", "kind": "dec", "sum": True})
+        if money:
+            tcols.append({"key": "r", "label": "Топливо, ₽", "kind": "money", "sum": True})
+    trows = []
+    for i, ((y, m), k) in enumerate(zip(months, keys)):
+        r = [f"{MONTHS_RU[m - 1].capitalize()} {y}", round(sum(per_v_km[v.id][i] for v in shown), 1)]
+        if fsc:
+            r.append(round(sum(liters.get((v.id, k), 0.0) for v in shown), 1))
+            if money:
+                r.append(fl(sum(rub.get((v.id, k), 0.0) for v in shown)))
+        trows.append(r)
+    extras.insert(0, extra("Итого по месяцам", tcols, trows, c, True))
+    ch = chart([month_label(y, m) for y, m in months], [r[2] if fsc else r[1] for r in trows], "л" if fsc else "км")
+    return {"title": f"Пробег и топливо за {period_title(c, months)}", "table": tbl, "chart": ch, "extras": extras,
+            "note": "Пробег — по показаниям спидометра (разница на конец и начало периода, по месяцам — на конец и начало месяца). "
+                    "Топливо — заправки из журнала заправок: литры и сумма по чеку. Расход — литры за период на пройденные километры."}
+
+
 @dataclass
 class Report:
     name: str
     title: str
-    period: str                  # month | range | year12
+    period: str                  # month | range | year12 | months (от 1 до 12 месяцев) | day
     needs: tuple[str, ...]       # хватает любого из этих прав, чтобы отчёт имел смысл
     build: object
     money: bool = False          # без права на деньги отчёт пуст
@@ -1279,8 +1408,12 @@ class Report:
 REPORTS: dict[str, Report] = {r.name: r for r in (
     Report("month", "Итоги и затраты по технике", "month", ("vehicles.view",), report_month,
            desc="Всё за месяц по каждой машине: пробег, топливо, затраты по статьям, простои, штрафы и рейсы"),
-    Report("mileage", "Пробег", "range", ("vehicles.view",), report_mileage, desc="Сколько проехала каждая машина за период и по дням"),
-    Report("fuel", "Топливо", "range", ("fuel_fills.view",), report_fuel, desc="Литры, расход на 100 км и сравнение с нормой"),
+    Report("spec_costs", "Затраты на спецтехнику", "months", ("bills.view",), report_section_costs("spec", "Затраты на спецтехнику"), True,
+           "Запчасти, жидкости, расходники: потрачено, лимит и остаток по месяцам, по машинам и все счета — за 1–12 месяцев"),
+    Report("uds_costs", "Затраты на УДС", "months", ("bills.view",), report_section_costs("uds", "Затраты на УДС"), True,
+           "Триммеры и их ТО, ручной инструмент и перчатки, мешки: потрачено, лимит и остаток — за 1–12 месяцев"),
+    Report("mileage_fuel", "Пробег и топливо", "months", ("vehicles.view",), report_mileage_fuel,
+           desc="Пробег, топливо в литрах и в рублях по каждой машине и по месяцам — за 1–12 месяцев"),
     Report("repairs", "Ремонты по месяцам", "year12", ("vehicles.view",), report_repairs, True, "Во что обошёлся ремонт каждой машины по месяцам"),
     Report("waybill_fuel", "Расход по путевым листам", "range", ("waybills.view",), report_waybill_fuel, desc="Расход топлива по закрытым листам и перерасход"),
     Report("downtime", "Простои", "range", ("vehicles.view",), report_downtime, desc="Сколько суток машина в работе, на ремонте, в отпуске"),
@@ -1344,19 +1477,26 @@ def range_period(frm: str | None, to: str | None, today: dt.date) -> tuple[dt.da
 
 
 def run(db: Session, p: Principal, rep: Report, *, legal_entity_id: int | None, month: str | None, frm: str | None, to: str | None,
-        today: dt.date, now: dt.datetime) -> tuple[dict, Ctx]:
+        today: dt.date, now: dt.datetime, n: int | None = None) -> tuple[dict, Ctx]:
     if rep.period == "day":
         d_from = d_to = single_day(frm, today)
     elif rep.period == "range":
         d_from, d_to = range_period(frm, to, today)
     elif rep.period == "month":
         d_from, d_to = month_period(month, today)
+    elif rep.period == "months":
+        if n is not None and not 1 <= n <= 12:
+            raise fail(422, "bad_period", "Период — от 1 до 12 месяцев", "n")
+        n = n or 12
+        d_from, d_to = month_period(month, today)
+        d_from = month_bounds(*last_months(d_to, n)[0])[0]
     else:
         d_from, d_to = month_period(month, today)
         d_from = month_bounds(*last_months(d_to)[0])[0]
     c = Ctx(db, p, legal_entity_id, d_from, d_to, today, now)
     res = rep.build(c)
     res.update({"name": rep.name, "money": rep.money,
-                "period": {"kind": rep.period, "from": d_from.isoformat(), "to": d_to.isoformat(), "month": d_to.strftime("%Y-%m")},
+                "period": {"kind": rep.period, "from": d_from.isoformat(), "to": d_to.isoformat(), "month": d_to.strftime("%Y-%m"),
+                           "n": len(period_months(c)) if rep.period == "months" else None},
                 "hidden": c.hidden})
     return res, c
