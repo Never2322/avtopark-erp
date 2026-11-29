@@ -93,7 +93,8 @@ const NAV: Group[] = [
       ]),
       ...withSub("Тоннаж и ходки", [
         { to: "/tonnage", label: "Тоннаж", icon: Weight, any: ["weigh_tickets.view_own"], unless: ["weigh_tickets.view"], feature: ["tonnage", "garbage"], end: true, words: "талон вес весы тонны" },
-        ...sectionItems("weigh_tickets"),
+        // директор, диспетчер и бухгалтер: все талоны весов всех машин (у водителя вместо этого его личная вкладка «Тоннаж»)
+        { to: "/weigh-tickets", label: "Тоннаж", icon: Weight, any: ["weigh_tickets.view"], words: "журнал тоннажа талон вес весы тонны мусоровоз самосвал" },
       ]),
       ...withSub("Зарплата", [
         { to: "/garbage-salary", label: "Зарплата мусоровозов", icon: Wallet, any: ["worklog.view"], words: "зарплата заработок выплата тонны водители мусоровозов аванс" },
