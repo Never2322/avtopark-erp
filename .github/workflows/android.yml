@@ -63,6 +63,12 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
+      - name: Tauri CLI и значки приложения
+        working-directory: mobile
+        run: |
+          npm install --no-audit --no-fund
+          npx tauri icon ../frontend/public/icons/icon-maskable-512.png
+
       - name: Проверки модуля обновлений
         working-directory: mobile/src-tauri
         run: |
@@ -70,15 +76,11 @@ jobs:
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev > /dev/null
           cargo test --lib
 
-      - name: Tauri CLI
-        working-directory: mobile
-        run: npm install --no-audit --no-fund
-
       - name: Проект Android
         working-directory: mobile
         run: |
           npx tauri android init --ci
-          npx tauri icon ../frontend/public/icons/icon-maskable-512.png
+          npx tauri icon ../frontend/public/icons/icon-maskable-512.png   # ещё раз — теперь и в значки Android
 
       - name: Версия, главный экран, разрешения, Firebase, подпись
         id: prep
