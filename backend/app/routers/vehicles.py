@@ -6,6 +6,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, asc, desc, exists, func, or_, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -55,6 +56,11 @@ class AssignmentIn(BaseModel):
     employee_id: int
     role: str = Field(default="primary", pattern="^(primary|backup)$")
     started_on: dt.date | None = None
+
+
+class MoveIn(BaseModel):
+    legal_entity_id: int
+    reason: str = Field(default="", max_length=300)
 
 
 class EndIn(BaseModel):
@@ -333,6 +339,42 @@ def update_vehicle(vid: int, body: VehicleIn, p: Principal = Depends(require("ve
         setattr(v, k, val)
     v.updated_by_id = p.id
     audit.log(db, p, "vehicle.update", "vehicle", v.id, v.legal_entity_id, plate=v.plate, changed=changed)
+    db.commit()
+    db.refresh(v)
+    return out(db, p, v, detailed=True)
+
+
+@router.post("/{vid}/move")
+def move_vehicle(vid: int, body: MoveIn, p: Principal = Depends(require("vehicles.edit")), db: Session = Depends(get_db)):
+    """Перепривязать машину к другому юрлицу. Нужно право править технику в обоих юрлицах.
+    Записи до переноса (заправки, рейсы, путевые листы, счета, талоны, штрафы…) остаются за прежним юрлицом — это его история и деньги.
+    С машиной переезжает то, что относится к ней сейчас: незакрытые плановые ТО и шины. Подразделение сбрасывается: оно было в старом юрлице."""
+    from app.models import VehicleTire
+    v = get_vehicle(db, p, vid)
+    if not p.can("vehicles.edit", v.legal_entity_id):
+        raise fail(403, "forbidden", "Нет права менять технику этого юрлица")
+    if v.archived_at:
+        raise fail(409, "vehicle_archived", "Машина в архиве: сначала верните её из архива")
+    e = db.get(LegalEntity, body.legal_entity_id)
+    if not e or e.archived_at:
+        raise fail(422, "bad_entity", "Выберите юридическое лицо", "legal_entity_id")
+    if e.id == v.legal_entity_id:
+        raise fail(422, "same_entity", "Машина уже числится в этом юрлице", "legal_entity_id")
+    if not (p.can("vehicles.edit", e.id) or p.can("vehicles.create", e.id)):
+        raise fail(403, "forbidden", "Нет права на технику в выбранном юрлице", "legal_entity_id")
+    old = db.get(LegalEntity, v.legal_entity_id)
+    old_id = v.legal_entity_id
+    moved_to = db.execute(sa_update(MaintenanceItem).where(MaintenanceItem.vehicle_id == v.id, MaintenanceItem.done_at.is_(None))
+                          .values(legal_entity_id=e.id)).rowcount
+    tires = db.execute(sa_update(VehicleTire).where(VehicleTire.vehicle_id == v.id).values(legal_entity_id=e.id)).rowcount
+    v.legal_entity_id = e.id
+    v.department_id = None
+    v.updated_by_id = p.id
+    reason = body.reason.strip()
+    audit.log(db, p, "vehicle.move", "vehicle", v.id, old_id, plate=v.plate, from_entity=(old.short_name or old.name) if old else "",
+              to_entity=e.short_name or e.name, reason=reason, maintenance=moved_to, tires=tires)
+    audit.log(db, p, "vehicle.move", "vehicle", v.id, e.id, plate=v.plate, from_entity=(old.short_name or old.name) if old else "",
+              to_entity=e.short_name or e.name, reason=reason, maintenance=moved_to, tires=tires)
     db.commit()
     db.refresh(v)
     return out(db, p, v, detailed=True)

@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, ArrowUp, BellRing, CalendarCheck, CalendarClock, CheckCircle2, ClipboardCheck, ClipboardList, Gavel, History, PackageSearch, PieChart, Plus, Recycle, ShieldCheck, Truck, Wallet, Wrench } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, BellRing, CalendarCheck, CalendarClock, CheckCircle2, ClipboardCheck, ClipboardList, Cog, Droplets, Fuel, Gavel, Hammer, History, Package, PackageSearch, PieChart, Plus, Recycle, Scissors, ShieldCheck, ShoppingBag, Truck, Wallet, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { get } from "../api";
 import { useAuth } from "../auth";
@@ -26,6 +26,58 @@ interface Dash {
   reminders: { total: number; due: number; items: { source_label: string; level: string; tone: string; left_text: string; title: string; subject: string; url: string }[] } | null;
   garbage: { month: string; trips: number; tons: number; cost: number; fot: number | null; fr: number | null; today_tons: number; pending: number;
     trucks: { plate: string; trips: number; tons: number }[] } | null;
+  costs: { code: string; label: string; to: string; month_total: number; prev_total: number; delta_pct: number | null }[] | null;
+}
+
+// окошки расходов за месяц по статьям: значок и цвет у каждой статьи свой
+const COST_LOOK: Record<string, { icon: LucideIcon; tone: "mint" | "success" | "error" | "warning" | "info" }> = {
+  fuel: { icon: Fuel, tone: "warning" }, parts: { icon: Cog, tone: "info" }, fluids: { icon: Droplets, tone: "mint" },
+  consumables: { icon: Package, tone: "success" }, bags: { icon: ShoppingBag, tone: "info" }, trimmers: { icon: Scissors, tone: "success" },
+  tools: { icon: Hammer, tone: "warning" },
+};
+
+/** Рост расходов к прошлому месяцу: больше — красным, меньше — зелёным. */
+function Delta({ pct }: { pct: number | null }) {
+  if (pct === null) return <>в прошлом месяце не было</>;
+  return <span className={pct > 0 ? "bad" : "good"}>{pct > 0 ? <ArrowUp size={13} aria-hidden /> : <ArrowDown size={13} aria-hidden />} {pct > 0 ? "+" : ""}{pct}% к прошлому месяцу</span>;
+}
+
+/** Украшение на свободное место: ночной город и неоновый мусоровоз, который едет по дороге. */
+function RoadDeco({ span }: { span: number }) {
+  return (
+    <div className="card cost-deco" style={{ gridColumn: `span ${span}` }} aria-hidden>
+      <svg viewBox="0 0 480 150" preserveAspectRatio="xMidYMax slice" className="road-svg">
+        <defs>
+          <linearGradient id="rd-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="rgb(var(--glow))" stopOpacity="0.16" /><stop offset="1" stopColor="rgb(var(--glow))" stopOpacity="0" /></linearGradient>
+          <linearGradient id="rd-beam" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#fff6c8" stopOpacity="0.55" /><stop offset="1" stopColor="#fff6c8" stopOpacity="0" /></linearGradient>
+        </defs>
+        <rect width="480" height="150" fill="url(#rd-sky)" />
+        <g className="rd-city">
+          {[[10, 62, 28], [42, 40, 22], [68, 78, 30], [104, 52, 18], [126, 30, 26], [158, 66, 34], [198, 44, 20], [222, 84, 28], [256, 36, 24], [286, 58, 30],
+            [322, 72, 22], [348, 46, 32], [386, 88, 24], [414, 54, 28], [446, 70, 30]].map(([x, h, w], i) => (
+            <g key={i}>
+              <rect x={x} y={112 - h} width={w} height={h} className="rd-house" />
+              {Array.from({ length: Math.floor(h / 14) }).map((_, j) => <rect key={j} x={x + 5 + ((i + j) % 2) * (w / 2 - 4)} y={112 - h + 6 + j * 14} width="4" height="4" className={`rd-win ${(i * 3 + j) % 4 === 0 ? "blink" : ""}`} style={{ animationDelay: `${(i + j) % 5}s` }} />)}
+            </g>
+          ))}
+        </g>
+        <line x1="0" y1="113" x2="480" y2="113" className="rd-edge" />
+        <line x1="0" y1="133" x2="480" y2="133" className="rd-dash" />
+        <g className="rd-truck">
+          <polygon points="86,96 140,104 140,116 86,116" fill="url(#rd-beam)" />
+          <rect x="0" y="80" width="54" height="30" rx="3" className="rd-body" />
+          <path d="M54,88 h16 l12,10 v12 h-28z" className="rd-cab" />
+          <rect x="60" y="91" width="9" height="7" rx="1" className="rd-glass" />
+          <circle cx="83" cy="104" r="2.4" className="rd-light" />
+          <circle cx="2" cy="106" r="2" className="rd-tail" />
+          <g className="rd-wheel" style={{ transformOrigin: "16px 112px" }}><circle cx="16" cy="112" r="7" /><line x1="16" y1="106" x2="16" y2="118" /></g>
+          <g className="rd-wheel" style={{ transformOrigin: "66px 112px" }}><circle cx="66" cy="112" r="7" /><line x1="66" y1="106" x2="66" y2="118" /></g>
+          <path d="M8,86 h38" className="rd-stripe" />
+        </g>
+      </svg>
+      <div className="cost-deco-text"><strong>Контур</strong><span>парк на линии</span></div>
+    </div>
+  );
 }
 
 /** Мусоровозы за месяц: тонны, стоимость вывезенных тонн, общий ФОТ (водители и грузчики) и ФР, по машинам. Вместо «Сейчас в рейсе». */
@@ -60,23 +112,9 @@ function GarbageCard({ g }: { g: NonNullable<Dash["garbage"]> }) {
 const STATUS_COLOR: Record<string, string> = {
   in_work: "var(--success)", in_repair: "var(--error)",
 };
-const SERIES = [
-  { key: "fuel" as const, label: "Топливо", color: "var(--mint)" },
-  { key: "repair" as const, label: "Ремонт", color: "var(--info)" },
-  { key: "other" as const, label: "Прочее", color: "#a78bfa" },
-];
 
 const rub = (v: number) => `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(v))}\u00a0₽`;
 const money = (v: number) => (v >= 1_000_000 ? `${fmtNum(v / 1_000_000, 1)}\u00a0млн\u00a0₽` : rub(v));
-const compact = (v: number) => (v >= 1_000_000 ? `${fmtNum(v / 1_000_000, 1)} млн` : v >= 1000 ? `${fmtNum(v / 1000, 0)} тыс` : String(Math.round(v)));
-
-/** Верхняя граница оси: 1, 2, 2.5, 5 или 10 на нужный порядок, чтобы подписи были круглыми. */
-function niceMax(v: number): number {
-  if (v <= 0) return 1000;
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  const f = v / p;
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
-}
 
 function greeting(hour: number): string {
   return hour < 5 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
@@ -97,56 +135,6 @@ function Stat({ to, icon: Icon, tone, value, label, bar, foot }: { to?: string; 
     </>
   );
   return to ? <Link to={to} className="card stat">{body}</Link> : <div className="card stat">{body}</div>;
-}
-
-/** Линии по месяцам. Значения лежат в <title> точек и в скрытой таблице для чтения с экрана. */
-function ExpensesChart({ months }: { months: NonNullable<Dash["expenses"]>["months"] }) {
-  const W = 620, H = 230, L = 52, R = 14, T = 14, B = 28;
-  const top = niceMax(Math.max(...months.flatMap((m) => SERIES.map((s) => m[s.key])), 1));
-  const x = (i: number) => L + (i * (W - L - R)) / Math.max(1, months.length - 1);
-  const y = (v: number) => T + (H - T - B) * (1 - v / top);
-  const path = (key: "fuel" | "repair" | "other") => {
-    const pts = months.map((m, i) => [x(i), y(m[key])] as const);
-    // плавная кривая: контрольные точки на одной высоте с концами отрезка, поэтому линия не уходит за пределы значений
-    return pts.map(([px, py], i) => {
-      if (i === 0) return `M${px},${py}`;
-      const [qx, qy] = pts[i - 1];
-      const cx = (px - qx) / 2;
-      return `C${qx + cx},${qy} ${px - cx},${py} ${px},${py}`;
-    }).join(" ");
-  };
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top);
-  return (
-    <div className="chart-wrap">
-      <div className="chart-scroll">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Затраты по месяцам: топливо, ремонт, прочее" className="chart">
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="grid-line" />
-            <text x={L - 8} y={y(t) + 4} textAnchor="end" className="axis">{t === 0 ? "0 ₽" : compact(t)}</text>
-          </g>
-        ))}
-        {months.map((m, i) => <text key={i} x={x(i)} y={H - 8} textAnchor="middle" className="axis">{m.label}</text>)}
-        {SERIES.map((s) => (
-          <g key={s.key}>
-            <path d={path(s.key)} fill="none" stroke={s.color} strokeWidth={2.5} strokeLinecap="round" />
-            {months.map((m, i) => (
-              <circle key={i} cx={x(i)} cy={y(m[s.key])} r={4} fill="var(--card)" stroke={s.color} strokeWidth={2.5}><title>{`${s.label}, ${m.label}: ${rub(m[s.key])}`}</title></circle>
-            ))}
-          </g>
-        ))}
-      </svg>
-      </div>
-      <ul className="legend">
-        {SERIES.map((s) => <li key={s.key}><span className="dot" style={{ background: s.color }} aria-hidden />{s.label}</li>)}
-      </ul>
-      <table className="sr-only">
-        <caption>Затраты по месяцам, ₽</caption>
-        <thead><tr><th>Месяц</th>{SERIES.map((s) => <th key={s.key}>{s.label}</th>)}</tr></thead>
-        <tbody>{months.map((m) => <tr key={m.label}><td>{m.label}</td>{SERIES.map((s) => <td key={s.key}>{rub(m[s.key])}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
-  );
 }
 
 function Donut({ parts, total, centre, sub }: { parts: { code: string; label: string; count: number }[]; total: number; centre: string; sub: string }) {
@@ -293,7 +281,7 @@ export function Dashboard() {
               {exp && (
                 <Stat to="/expenses" icon={Wallet} tone="info" value={exp.month_total >= 1_000_000 ? `${fmtNum(exp.month_total / 1_000_000, 1)}\u00a0млн\u00a0₽` : rub(exp.month_total)} label="Расходы за месяц"
                   foot={exp.delta_pct === null ? "в прошлом месяце не было" : (
-                    <span className={exp.delta_pct > 0 ? "bad" : "good"}>{exp.delta_pct > 0 ? <ArrowUp size={13} aria-hidden /> : <ArrowDown size={13} aria-hidden />} {exp.delta_pct > 0 ? "+" : ""}{exp.delta_pct}% к прошлому месяцу</span>
+                    <Delta pct={exp.delta_pct} />
                   )} />
               )}
               {tasksTotal !== null && <Stat to="/reminders" icon={ClipboardCheck} tone="mint" value={String(tasksTotal)} label={plural(tasksTotal, "Открытая задача", "Открытые задачи", "Открытых задач")} />}
@@ -314,15 +302,24 @@ export function Dashboard() {
               <Empty icon={AlertTriangle} title="Для вашей роли здесь пока нечего показывать">Перейдите в нужный раздел через меню слева.</Empty>
             )}
 
-            {(exp || d.garbage) && (
-              <div className={exp && d.garbage ? "dash-2-1" : "grid"}>
-                {exp && (
-                  <Card title="Расходы компании" icon={Wallet} actions={<span className="muted small">за 6 месяцев · <Link to="/expenses">подробнее</Link></span>}>
-                    {exp.months.every((m) => m.total === 0)
-                      ? <Empty icon={Wallet} title="Расходов за полгода пока нет">Они появятся после заправок, счетов на ремонт и штрафов.</Empty>
-                      : <ExpensesChart months={exp.months} />}
-                  </Card>
-                )}
+            {(d.costs || d.garbage) && (
+              <div className={d.costs && d.garbage ? "dash-2-1" : "grid"}>
+                {d.costs && (() => {
+                  const cols = d.garbage ? 3 : 4;
+                  const rest = d.costs.length % cols;
+                  return (
+                    <section className="cost-block" aria-label={`Расходы за ${monthName}`}>
+                      <div className="cost-head"><h2><Wallet size={17} aria-hidden /> Расходы за {monthName}</h2>{exp && <Link to="/expenses" className="small">Все расходы</Link>}</div>
+                      <div className={`cost-grid cols-${cols}`}>
+                        {d.costs.map((c) => {
+                          const look = COST_LOOK[c.code] ?? { icon: Wallet, tone: "info" as const };
+                          return <Stat key={c.code} to={c.to} icon={look.icon} tone={look.tone} value={money(c.month_total)} label={c.label} foot={<Delta pct={c.delta_pct} />} />;
+                        })}
+                        <RoadDeco span={rest ? cols - rest : cols} />
+                      </div>
+                    </section>
+                  );
+                })()}
                 {d.garbage && <GarbageCard g={d.garbage} />}
               </div>
             )}

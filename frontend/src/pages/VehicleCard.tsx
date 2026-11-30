@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, CheckCircle2, Disc3, Gauge, Hammer, History, Pencil, PiggyBank, Plus, RotateCcw, Timer, UserPlus, Wrench, XCircle } from "lucide-react";
-import { get, post, patch } from "../api";
+import { Archive, ArrowLeft, ArrowRightLeft, CheckCircle2, Disc3, Gauge, Hammer, History, Pencil, PiggyBank, Plus, RotateCcw, Timer, UserPlus, Wrench, XCircle } from "lucide-react";
+import { errorText, get, post, patch } from "../api";
 import { fmtDate, fmtDateTime, fmtNum, readingUnit, todayIso } from "../format";
 import { Page, useVehicleTypes } from "../hooks";
 import {
@@ -318,13 +318,13 @@ export function VehicleCard() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const [sp, setSp] = useSearchParams();
   const visibleTabs = SECTION_TABS.filter((t) => can(`${t.resource}.view`));
   const wanted = sp.get("tab") as TabId | null;
   const tab: TabId = wanted && (["overview", "readings", "history", "drivers", "requests", "waybills"].includes(wanted) || visibleTabs.some((t) => t.id === wanted)) ? wanted : "overview";
   const setTab = (t: TabId) => setSp((old) => { const n = new URLSearchParams(old); t === "overview" ? n.delete("tab") : n.set("tab", t); return n; }, { replace: true });
-  const [modal, setModal] = useState<"status" | "edit" | "archive" | null>(null);
+  const [modal, setModal] = useState<"status" | "edit" | "archive" | "move" | null>(null);
   const q = useQuery({ queryKey: ["vehicle", vid], enabled: Number.isInteger(vid), queryFn: () => get<Detail>(`/vehicles/${vid}`) });
   const v = q.data;
   const archive = useMutation({
@@ -333,6 +333,8 @@ export function VehicleCard() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  // куда можно перенести машину: другие юрлица, где у человека есть право на технику
+  const moveTargets = v ? (me?.legal_entities ?? []).filter((e) => e.id !== v.legal_entity_id && (can("vehicles.edit", e.id) || can("vehicles.create", e.id))) : [];
   if (q.isLoading) return <Spinner />;
   if (!Number.isInteger(vid)) return <NotFound what="Машина" />;
   if (q.error || !v) return <QueryState q={q} what="Машина"><></></QueryState>;
@@ -346,6 +348,7 @@ export function VehicleCard() {
           {v.actions.create_request && <Link className="btn" to={`/requests?new=1&vehicle=${v.id}`}><Wrench size={16} aria-hidden /> Обращение</Link>}
           {v.actions.change_status && <Button onClick={() => setModal("status")}>Сменить статус</Button>}
           {v.actions.edit && <Button icon={Pencil} onClick={() => setModal("edit")}>Изменить</Button>}
+          {v.actions.edit && !v.archived && moveTargets.length > 0 && <Button icon={ArrowRightLeft} onClick={() => setModal("move")} title="Перепривязать машину к другому юрлицу">Перенести в юрлицо</Button>}
           {v.actions.archive && (v.archived
             ? <Button icon={RotateCcw} onClick={() => archive.mutate(true)}>Вернуть из архива</Button>
             : <Button variant="danger" icon={Archive} onClick={() => setModal("archive")}>В архив</Button>)}
@@ -390,8 +393,50 @@ export function VehicleCard() {
       ))}
       {modal === "status" && <StatusModal v={v} onClose={() => setModal(null)} />}
       {modal === "edit" && <EditModal v={v} onClose={() => setModal(null)} />}
+      {modal === "move" && <MoveModal v={v} targets={moveTargets} onClose={() => setModal(null)} />}
       {modal === "archive" && <ConfirmModal title="Отправить в архив?" danger confirmLabel="В архив" text="Машина пропадёт из обычных списков, но вся история сохранится. Из архива её можно вернуть."
         onConfirm={async () => { await archive.mutateAsync(false); nav("/vehicles"); }} onClose={() => setModal(null)} />}
     </>
+  );
+}
+
+/** Перепривязать машину к другому юрлицу: история остаётся за прежним, с машиной переезжают незакрытые ТО и шины. */
+function MoveModal({ v, targets, onClose }: { v: Detail; targets: { id: number; short_name: string; name?: string }[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [to, setTo] = useState(targets.length === 1 ? String(targets[0].id) : "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const target = targets.find((t) => String(t.id) === to);
+  const save = async () => {
+    setBusy(true); setErr("");
+    try {
+      await post(`/vehicles/${v.id}/move`, { legal_entity_id: Number(to), reason });
+      qc.invalidateQueries();
+      toast.success(`${v.plate} теперь в юрлице «${target?.short_name ?? ""}»`);
+      onClose();
+    } catch (e) { setErr(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`Перенести ${v.plate} в другое юрлицо`} onClose={onClose}
+      footer={<><Button onClick={onClose}>Отмена</Button><Button variant="primary" icon={ArrowRightLeft} loading={busy} disabled={!to} onClick={save}>Перенести</Button></>}>
+      <div className="stack">
+        {err && <Alert tone="error">{err}</Alert>}
+        <p className="muted small" style={{ margin: 0 }}>Сейчас машина числится в юрлице «{v.legal_entity}». После переноса новые путевые листы, заправки, рейсы, счета и талоны будут
+          оформляться на новое юрлицо. Всё, что было внесено до переноса, остаётся за прежним юрлицом — это его история и деньги.
+          С машиной переезжают незакрытые плановые ТО и шины. Подразделение сбросится: оно было в прежнем юрлице.</p>
+        <Field label="Новое юрлицо">
+          <select className="input" value={to} onChange={(e) => setTo(e.target.value)}>
+            <option value="">Выберите</option>
+            {targets.map((t) => <option key={t.id} value={t.id}>{t.short_name || t.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Причина" hint="Необязательно, попадёт в журнал действий">
+          <input className="input" value={reason} maxLength={300} placeholder="Например, передана по договору аренды" onChange={(e) => setReason(e.target.value)} />
+        </Field>
+        {v.driver && <Alert tone="warning">За машиной закреплён водитель {v.driver.name}. Если он не работает в новом юрлице, снимите закрепление на вкладке «Водители».</Alert>}
+      </div>
+    </Modal>
   );
 }

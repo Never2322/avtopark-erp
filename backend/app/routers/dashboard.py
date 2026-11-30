@@ -64,6 +64,37 @@ def expenses(db: Session, p: Principal, legal_entity_id: int | None) -> dict | N
             "delta_pct": round((cur - prev) / prev * 100) if prev > 0 else None}
 
 
+# окошки на главной: потрачено за месяц по статьям (те же суммы, что в «Затратах на спецтехнику», «на топливо» и «на УДС»)
+COST_TILES = (("fuel", "Топливо", "/fuel-costs"), ("parts", "Запчасти", "/bills?cat=parts"), ("fluids", "Жидкости", "/bills?cat=fluids"),
+              ("consumables", "Расходники", "/bills?cat=consumables"), ("bags", "Мешки", "/uds-costs?cat=bags"),
+              ("trimmers", "Триммеры и их ТО", "/uds-costs?cat=trimmers"), ("tools", "Ручной инструмент и перчатки", "/uds-costs?cat=tools"))
+
+
+def cost_tiles(db: Session, p: Principal, legal_entity_id: int | None) -> list[dict] | None:
+    """Сколько потрачено в этом месяце по каждой статье и на сколько процентов больше или меньше, чем в прошлом.
+    Только тем, у кого есть право на деньги в отчётах; статья без права на её журнал (счета или заправки) не показывается."""
+    if not p.can("reports.money"):
+        return None
+    from app.routers.bills import spent_by_code
+    today = org_today()
+    (py, pm), (cy, cm) = rep.last_months(today, 2)
+    codes = [c for c, _, _ in COST_TILES]
+    cur = spent_by_code(db, p, codes, *rep.month_bounds(cy, cm), legal_entity_id)
+    prev = spent_by_code(db, p, codes, *rep.month_bounds(py, pm), legal_entity_id)
+    for spent in (cur, prev):                    # счета без категории считаются запчастями (как в «Затратах на спецтехнику»)
+        if None in spent:
+            spent["parts"] = (spent.get("parts") or 0) + (spent.pop(None) or 0)
+    allowed = {"fuel": p.can("fuel_fills.view")}
+    out = []
+    for code, label, to in COST_TILES:
+        if not allowed.get(code, p.can("bills.view")):
+            continue
+        c, pr = float(cur.get(code) or 0), float(prev.get(code) or 0)
+        out.append({"code": code, "label": label, "to": to, "month_total": round(c, 2), "prev_total": round(pr, 2),
+                    "delta_pct": round((c - pr) / pr * 100) if pr > 0 else None})
+    return out or None
+
+
 def maintenance_summary(db: Session, p: Principal, legal_entity_id: int | None) -> dict | None:
     """Ближайшее плановое ТО: по дате и пробегу, самое срочное первым. Считает только то, что уже контролируется."""
     scope = p.scope("maintenance.view")
@@ -221,7 +252,7 @@ def dashboard(legal_entity_id: int | None = None, p: Principal = Depends(current
     check_entity(p, legal_entity_id)
     today = org_today()
     data: dict = {"date": today.isoformat(), "vehicles": None, "requests": None, "waybills": None, "readings": None, "audit": None, "jobs": None,
-            "expenses": None, "maintenance": None, "osago": None, "fines": None, "orders": None, "reminders": None, "garbage": None}
+            "expenses": None, "maintenance": None, "osago": None, "fines": None, "orders": None, "reminders": None, "garbage": None, "costs": None}
 
     if p.can("vehicles.view") or p.can("vehicles.view_own"):
         cond = and_(access.view_condition(p, db), Vehicle.archived_at.is_(None))
@@ -282,6 +313,7 @@ def dashboard(legal_entity_id: int | None = None, p: Principal = Depends(current
         data["audit"] = {"latest": [audit_log.out(r) for r in rows]}
 
     data["expenses"] = expenses(db, p, legal_entity_id)
+    data["costs"] = cost_tiles(db, p, legal_entity_id)
     data["maintenance"] = maintenance_summary(db, p, legal_entity_id)
     data["osago"] = osago_summary(db, p, legal_entity_id)
     data["fines"] = fines_summary(db, p, legal_entity_id)
