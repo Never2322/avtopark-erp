@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, FileUp, Upload } from "lucide-react";
-import { upload, errorText } from "../api";
+import { upload, errorText, apiUrl } from "../api";
 import { fmtDate, fmtMoney, fmtNum } from "../format";
 import { useEntityParam } from "../hooks";
 import { Alert, Badge, Button, Card, Field, FilterChips, PageHeader, Table, useToast, type Tone } from "../ui";
@@ -75,7 +75,7 @@ export function TonnageImport() {
               Нужны колонки <strong>Дата</strong>, <strong>г/н автомобиля</strong>, <strong>кол-во тн</strong>; по желанию <strong>Номер акта</strong> и <strong>стоимость</strong> (цена за тонну).
               Заголовок может быть не в первой строке, строки «Итого» и пустые пропускаются. Если цены в файле нет, берётся цена за тонну из карточки машины.
               Водитель ставится тот, кто закреплён за машиной в день рейса. Повторная загрузка того же файла ничего не задвоит.
-              {" "}<a href="/api/tonnage/import/template.csv"><Download size={14} aria-hidden style={{ verticalAlign: "-2px" }} /> Скачать образец</a>
+              {" "}<a href={apiUrl("/tonnage/import/template.csv")}><Download size={14} aria-hidden style={{ verticalAlign: "-2px" }} /> Скачать образец</a>
             </p>
             {error && <div style={{ marginTop: 12 }}><Alert tone="error">{error}</Alert></div>}
             <div className="row wrap" style={{ marginTop: 14 }}>

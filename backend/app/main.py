@@ -99,6 +99,10 @@ def create_app() -> FastAPI:
                   redoc_url=None, openapi_url="/api/openapi.json" if s.docs_enabled else None)
 
     app.add_middleware(RejectNul)
+    # мобильное приложение: интерфейс на телефоне, запросы — сюда, с cookie входа (только с адресов приложения)
+    from fastapi.middleware.cors import CORSMiddleware
+    app.add_middleware(CORSMiddleware, allow_origins=get_settings().app_origin_list, allow_credentials=True,
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-CSRF-Token"], max_age=3600)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):

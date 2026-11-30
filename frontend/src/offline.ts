@@ -1,6 +1,8 @@
+import { IN_APP } from "./api";
+
 // Связь с служебным скриптом (sw.js): регистрация и очистка сохранённых данных при выходе или смене человека.
 export function registerOfflineWorker() {
-  if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
+  if (!("serviceWorker" in navigator) || !import.meta.env.PROD || IN_APP) return;
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => { /* без скрипта программа работает как обычный сайт */ });
   });

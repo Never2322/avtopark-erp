@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, FileUp, Upload } from "lucide-react";
-import { upload, errorText } from "../api";
+import { upload, errorText, apiUrl } from "../api";
 import { fmtDate, fmtNum, readingUnit } from "../format";
 import { useEntityParam } from "../hooks";
 import { Alert, Badge, Button, Card, Field, FilterChips, PageHeader, Table, useToast, type Tone } from "../ui";
@@ -107,7 +107,7 @@ function ReadingsFromFile() {
             <p className="muted small" style={{ marginTop: 12 }}>
               В первой строке нужны названия колонок: <strong>Госномер</strong>, <strong>Дата</strong>, <strong>Показание</strong>; по желанию <strong>Вид</strong> («км» или «моточасы») и <strong>Примечание</strong>.
               Дата в виде 31.12.2026 или 2026-12-31, можно со временем (14:30); без времени ставится полдень. Правила те же, что и при ручном вводе: показание не меньше предыдущего и не в будущем, большой скачок уходит на проверку.
-              {" "}<a href="/api/readings/import/template.csv"><Download size={14} aria-hidden style={{ verticalAlign: "-2px" }} /> Скачать образец</a>
+              {" "}<a href={apiUrl("/readings/import/template.csv")}><Download size={14} aria-hidden style={{ verticalAlign: "-2px" }} /> Скачать образец</a>
             </p>
             {error && <div style={{ marginTop: 12 }}><Alert tone="error">{error}</Alert></div>}
             <div className="row wrap" style={{ marginTop: 14 }}>

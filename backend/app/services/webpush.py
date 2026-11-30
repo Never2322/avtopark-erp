@@ -63,6 +63,11 @@ def _post(sub: PushSubscription, payload: str, private_pem: str) -> int:
         return getattr(e.response, "status_code", 0) or 0
 
 
+def fcm_post(cred: dict, token: str, message: dict) -> int:
+    from app.services import fcm
+    return fcm.send(cred, token, message)
+
+
 def deliver(user_ids: list[int], message: dict) -> int:
     """Отправить всем устройствам этих людей. Возвращает, сколько отправлено."""
     if not user_ids:
@@ -74,9 +79,16 @@ def deliver(user_ids: list[int], message: dict) -> int:
             return 0
         private = keys(db)["private"]
         payload = json.dumps(message, ensure_ascii=False)
+        from app.services import fcm
+        firebase = fcm.credentials(db) if any(s.endpoint.startswith("fcm:") for s in subs) else None
         for s in subs:
             try:
-                code = _post(s, payload, private)
+                if s.endpoint.startswith("fcm:"):            # телефон с приложением «Контур»: через Firebase
+                    if not firebase:
+                        continue
+                    code = fcm_post(firebase, s.endpoint[4:], message)
+                else:
+                    code = _post(s, payload, private)
             except Exception:                                    # noqa: BLE001
                 log.exception("Не удалось отправить уведомление браузера")
                 continue

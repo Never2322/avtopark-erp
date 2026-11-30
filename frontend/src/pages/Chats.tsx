@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, BellRing, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
-import { api, errorText, get, post, upload } from "../api";
+import { api, errorText, get, post, upload, apiUrl } from "../api";
 import { fmtSize } from "../format";
 import { playSound } from "../sound";
 import { enablePush, pushState } from "../push";
@@ -18,7 +18,7 @@ type Msg = { id: number; author_id: number | null; author: string; mine: boolean
 const MAX_FILES = 10;
 const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 50 * 1024 * 1024;
-const fileUrl = (chat: number, f: ChatFile, mode: "" | "thumb" | "download" = "") => `/api/chats/${chat}/files/${f.id}${mode ? `?${mode}=1` : ""}`;
+const fileUrl = (chat: number, f: ChatFile, mode: "" | "thumb" | "download" = "") => apiUrl(`/chats/${chat}/files/${f.id}${mode ? `?${mode}=1` : ""}`);
 /** Подпись вложений для списка чатов, если текста нет. */
 const mmss = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 const VOICE_MAX_MS = 5 * 60 * 1000;                     // запись останавливается сама через 5 минут

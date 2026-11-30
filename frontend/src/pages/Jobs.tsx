@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, CalendarCheck, CalendarPlus, Camera, ChevronLeft, ChevronRight, Copy, ExternalLink, MapPin, Pencil, Plus, Truck, X } from "lucide-react";
-import { get, post, upload, errorText } from "../api";
+import { get, post, upload, errorText, apiUrl } from "../api";
 import { shrinkAll } from "../images";
 import { enqueue, isOffline, outboxAvailable } from "../outbox";
 import { OutboxList, useJobPending } from "../components/Outbox";
@@ -30,7 +30,7 @@ interface Day {
 export interface Mine { today: string; items: Job[]; has_vehicle: boolean }
 
 const STATES = [{ v: "planned", l: "Запланирован" }, { v: "on_site", l: "На объекте" }, { v: "done", l: "Выполнен" }, { v: "cancelled", l: "Отменён" }];
-const photoUrl = (id: number, thumb = false) => `/api/jobs/photos/${id}${thumb ? "?thumb=true" : ""}`;
+const photoUrl = (id: number, thumb = false) => apiUrl(`/jobs/photos/${id}${thumb ? "?thumb=true" : ""}`);
 const hhmm = (iso: string | null) => (iso ? fmtDateTime(iso) : "");
 const weekday = (iso: string) => new Date(iso + "T12:00:00").toLocaleDateString("ru-RU", { weekday: "long" });
 const shift = (iso: string, days: number) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); };

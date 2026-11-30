@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, CheckCircle2, Download, Search, ShoppingCart, Undo2 } from "lucide-react";
-import { get, post, qs } from "../api";
+import { get, post, qs, apiUrl } from "../api";
 import { fmtDateTime, plural } from "../format";
 import { useDebounced, useEntityParam } from "../hooks";
 import { Alert, Badge, Button, Card, Empty, PageHeader, QueryState, RequestStatus, useToast } from "../ui";
@@ -50,7 +50,7 @@ export function Purchases() {
   return (
     <>
       <PageHeader title="Что купить" sub={d ? `${d.totals.positions} ${plural(d.totals.positions, "позиция", "позиции", "позиций")} для ${d.totals.requests} ${plural(d.totals.requests, "обращения", "обращений", "обращений")}` : undefined}
-        actions={d?.can.export && <a className="btn" href={`/api/purchases/export.xlsx${qs(params)}`}><Download size={16} aria-hidden /> Выгрузить в Excel</a>} />
+        actions={d?.can.export && <a className="btn" href={apiUrl(`/purchases/export.xlsx${qs(params)}`)}><Download size={16} aria-hidden /> Выгрузить в Excel</a>} />
       <Card flush>
         <div className="toolbar" style={{ padding: 14, marginBottom: 0 }}>
           <div style={{ position: "relative", minWidth: 240, flex: "1 1 240px", maxWidth: 380 }}>

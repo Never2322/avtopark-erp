@@ -19,6 +19,13 @@ class Settings(BaseSettings):
     postgres_db: str = "erp"
     org_timezone: str = "Asia/Novosibirsk"       # часовой пояс организации: хранится UTC, показывается в этом поясе
     cookie_secure: bool = False                  # true, когда сайт открыт по https
+    # Адреса, с которых работает мобильное приложение «Контур» (интерфейс лежит на телефоне, данные — здесь).
+    # Tauri на Android и Windows отдаёт интерфейс с http://tauri.localhost, на iPhone и Mac — с tauri://localhost.
+    app_origins: str = "http://tauri.localhost,https://tauri.localhost,tauri://localhost"
+
+    @property
+    def app_origin_list(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.app_origins.split(",") if o.strip()]
     trust_proxy: bool = False                    # true за nginx: адрес клиента берётся из X-Forwarded-For
     session_hours: int = 12
     session_remember_days: int = 30

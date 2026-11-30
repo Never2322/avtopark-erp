@@ -2540,3 +2540,8 @@ html[data-theme="light"][data-tint="sand"] .login-bg::after { background: linear
 .chat-push-hint { display: flex; align-items: center; gap: 8px; margin: 0 14px 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(var(--glow), 0.45);
   background: rgba(var(--glow), 0.1); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .chat-push-hint:hover { background: rgba(var(--glow), 0.18); }
+
+/* приложение «Контур»: вышла новая версия оболочки */
+.app-update { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: color-mix(in srgb, var(--mint) 14%, var(--card));
+  border-bottom: 1px solid color-mix(in srgb, var(--mint) 45%, transparent); font-size: 13.5px; flex-wrap: wrap; }
+.app-update > span { flex: 1; min-width: 200px; }

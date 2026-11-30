@@ -6,3 +6,13 @@ __pycache__/
 *.pyc
 backups/
 *.dump
+# мобильное приложение: всё, что создаёт сборщик (в том числе ключ и пароль подписи), в GitHub не отправляем
+mobile/src-tauri/gen/
+mobile/src-tauri/target/
+mobile/src-tauri/icons/
+mobile/out/
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+frontend/out/

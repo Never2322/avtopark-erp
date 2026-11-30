@@ -1,0 +1,14 @@
+{
+  "name": "kontur-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Мобильное приложение «Контур» (Tauri 2): открывает сайт с сервера, уведомления через Firebase",
+  "scripts": {
+    "tauri": "tauri",
+    "android:init": "tauri android init --ci",
+    "android:build": "tauri android build --apk"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.8.4"
+  }
+}

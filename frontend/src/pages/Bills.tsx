@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FilePlus2, FileUp, Paperclip, ReceiptText, Search, Upload } from "lucide-react";
-import { errorText, get, post, put, qs } from "../api";
+import { errorText, get, post, put, qs, apiUrl } from "../api";
 import { fmtDate, fmtMoney } from "../format";
 import { Page, useDebounced, useEntityParam, useUrlState } from "../hooks";
 import { useVehicleOptions } from "../components/pickers";
@@ -141,7 +141,7 @@ export function Bills({ section = "spec" }: { section?: keyof typeof SECTIONS })
     <>
       <PageHeader title={SECTIONS[section].title} sub={SECTIONS[section].sub}
         actions={<>
-          {can?.export && s.tab === "list" && <a className="btn" href={`/api/bills/export.xlsx${qs({ ...params, page: undefined, page_size: undefined })}`}><Download size={16} aria-hidden /> В Excel</a>}
+          {can?.export && s.tab === "list" && <a className="btn" href={apiUrl(`/bills/export.xlsx${qs({ ...params, page: undefined, page_size: undefined })}`)}><Download size={16} aria-hidden /> В Excel</a>}
           {can?.create && <Button variant="primary" icon={FileUp} onClick={() => setAuto(true)}>Загрузить счёт</Button>}
           {can?.create && <Button icon={Upload} onClick={() => nav(`/bills/new?kind=uploaded${catParam}`)}>Внести вручную</Button>}
           {can?.create && <Button icon={FilePlus2} onClick={() => nav(`/bills/new?kind=issued${catParam}`)}>Выписать счёт</Button>}

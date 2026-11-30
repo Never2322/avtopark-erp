@@ -1,6 +1,6 @@
 import { Download, Database, Loader2, Play, Send, ShieldCheck } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, post } from "../api";
+import { get, post, apiUrl } from "../api";
 import { fmtDateTime, fmtNum, fmtSize } from "../format";
 import { Alert, Badge, Button, Card, Empty, PageHeader, QueryState, Table, useToast } from "../ui";
 
@@ -79,7 +79,7 @@ export function Backups() {
                     <div className="row wrap">
                       {j.file_available && canAway && <Button size="sm" icon={Send} disabled={away.isPending} onClick={() => away.mutate(j.id)}>Отправить вне сервера</Button>}
                       {j.file_available && <Button size="sm" icon={ShieldCheck} disabled={j.verifying} onClick={() => verify.mutate(j.id)}>Проверить</Button>}
-                      {j.file_available ? <a className="btn sm" href={`/api/backups/${j.id}/download`}><Download size={14} aria-hidden /> Скачать</a> : <span className="muted small">{j.file_deleted ? "файл удалён" : "файла нет"}</span>}
+                      {j.file_available ? <a className="btn sm" href={apiUrl(`/backups/${j.id}/download`)}><Download size={14} aria-hidden /> Скачать</a> : <span className="muted small">{j.file_deleted ? "файл удалён" : "файла нет"}</span>}
                     </div>
                   ) : null },
                 ]} />

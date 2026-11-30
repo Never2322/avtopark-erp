@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, ArrowLeft, Banknote, FileText, PackagePlus, Paperclip, Pencil, Printer, Trash2 } from "lucide-react";
-import { api, get, post } from "../api";
+import { api, get, post, apiUrl } from "../api";
 import { fmtDate, fmtDateTime, fmtMoney, fmtSize, todayIso } from "../format";
 import { Alert, Badge, Button, Card, ConfirmModal, Field, Modal, NotFound, PageHeader, QueryState, Spinner, Table, useForm, useToast } from "../ui";
 import { useAuth } from "../auth";
@@ -133,10 +133,10 @@ export function BillCard() {
                 <ul className="file-list big">
                   {b.files.map((x) => (
                     <li key={x.id}>
-                      <a href={`/api/bills/files/${x.id}`} target="_blank" rel="noreferrer" className="file-thumb" aria-label={`Открыть ${x.name}`}>
-                        {x.is_image ? <img src={`/api/bills/files/${x.id}?thumb=true`} alt="" loading="lazy" /> : <FileText size={28} aria-hidden />}
+                      <a href={apiUrl(`/bills/files/${x.id}`)} target="_blank" rel="noreferrer" className="file-thumb" aria-label={`Открыть ${x.name}`}>
+                        {x.is_image ? <img src={apiUrl(`/bills/files/${x.id}?thumb=true`)} alt="" loading="lazy" /> : <FileText size={28} aria-hidden />}
                       </a>
-                      <div className="grow"><a href={`/api/bills/files/${x.id}`} target="_blank" rel="noreferrer"><strong>{x.name}</strong></a><div className="muted small">{fmtSize(x.size)} · {fmtDateTime(x.added_at)}{x.added_by ? `, ${x.added_by}` : ""}</div></div>
+                      <div className="grow"><a href={apiUrl(`/bills/files/${x.id}`)} target="_blank" rel="noreferrer"><strong>{x.name}</strong></a><div className="muted small">{fmtSize(x.size)} · {fmtDateTime(x.added_at)}{x.added_by ? `, ${x.added_by}` : ""}</div></div>
                       {b.can.edit && <Button variant="ghost" size="sm" icon={Trash2} aria-label={`Убрать файл ${x.name}`} onClick={() => setRmFile(x)} />}
                     </li>
                   ))}

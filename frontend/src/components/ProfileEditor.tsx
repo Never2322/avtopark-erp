@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, Phone, Sparkles, Trash2, Users, X } from "lucide-react";
-import { api, ApiError, errorText, get, upload } from "../api";
+import { api, ApiError, errorText, get, upload, apiUrl } from "../api";
 import { Button, Modal, useToast } from "../ui";
 
 export type Profile = { user_id: number; display_name: string; default_name: string; name: string; phone: string; avatar: boolean; limited: boolean };
@@ -16,7 +16,7 @@ export const useMyProfile = () => useQuery({ queryKey: ["chat-profile"], queryFn
 /** Аватар: фото из профиля или первые буквы имени. ver — чтобы после смены фото браузер взял новое. */
 export function Ava({ name, userId, group, size, ver }: { name: string; userId?: number | null; group?: boolean; size?: "xs" | "sm" | "lg" | "xl"; ver?: number }) {
   const [broken, setBroken] = useState<string | null>(null);
-  const src = userId ? `/api/chats/avatar/${userId}${ver ? `?v=${ver}` : ""}` : null;
+  const src = userId ? apiUrl(`/chats/avatar/${userId}${ver ? `?v=${ver}` : ""}`) : null;
   return (
     <span className={`chat-ava ${group ? "group" : ""} ${size ?? ""}`} aria-hidden>
       {group ? <Users size={size === "sm" || size === "xs" ? 14 : 17} /> : src && broken !== src

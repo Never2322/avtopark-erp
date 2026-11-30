@@ -12,6 +12,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./Logo";
 import { Ava, useMyProfile } from "./ProfileEditor";
 import { setSound, useChimeOnRise, useSound } from "../sound";
+import { appVersion, enableAppPush, isApp, olderThan, otaApplyNow, otaCheck } from "../native";
 import { useAuth } from "../auth";
 import { get } from "../api";
 import { applyLayout, MenuEditor, type MenuLayoutRes } from "./MenuEditor";
@@ -268,6 +269,19 @@ export function Shell() {
   const myProfile = useMyProfile();
   const myName = myProfile.data?.name || me!.display_name || me!.login;
   const sound = useSound();
+  const [appUpdate, setAppUpdate] = useState<{ url: string; note: string; latest: string } | null>(null);
+  const [otaReady, setOtaReady] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isApp()) return;
+    enableAppPush(true).then((err) => { if (err && err !== "no-permission") console.warn(err); });
+    // новый интерфейс с сервера: скачивается в фоне, применяется при следующем запуске или кнопкой «Обновить»
+    otaCheck().then((r) => { if (r?.status === "ready") setOtaReady(r.version); });
+    // новая версия самого приложения (.apk): нужна, только если меняли оболочку
+    const mine = appVersion();
+    get<{ latest: string; url: string; note: string }>("/push/app-version")
+      .then((info) => { if (mine && info.latest && info.url && olderThan(mine, info.latest)) setAppUpdate(info); })
+      .catch(() => undefined);
+  }, []);
   const news = notif.data?.news_unread ?? 0;
   // непрочитанные сообщения в чатах: проверяются раз в 20 секунд
   const chatUnread = useQuery({ queryKey: ["chats-unread"], queryFn: () => get<{ unread: number }>("/chats/unread"), refetchInterval: 20_000 });
@@ -439,6 +453,20 @@ export function Shell() {
           </div>
         </header>
         <ConnectionBar />
+        {otaReady && (
+          <div className="app-update" role="status">
+            <span>Обновление интерфейса скачано. Оно включится при следующем запуске — или прямо сейчас.</span>
+            <button type="button" className="btn primary" onClick={() => { void otaApplyNow(); }}>Обновить</button>
+            <button type="button" className="btn ghost icon-btn" aria-label="Позже" onClick={() => setOtaReady(null)}><X size={16} /></button>
+          </div>
+        )}
+        {appUpdate && (
+          <div className="app-update" role="status">
+            <span>Вышла новая версия приложения «Контур» ({appUpdate.latest}){appUpdate.note ? `: ${appUpdate.note}` : ""}</span>
+            <a className="btn primary" href={appUpdate.url} target="_blank" rel="noopener noreferrer">Скачать</a>
+            <button type="button" className="btn ghost icon-btn" aria-label="Скрыть" onClick={() => setAppUpdate(null)}><X size={16} /></button>
+          </div>
+        )}
         <main className="content" id="content" tabIndex={-1}>
           <PageSwitch path={loc.pathname} />
           {/* при переходе на другую страницу она плавно появляется (ключ по адресу запускает анимацию заново) */}

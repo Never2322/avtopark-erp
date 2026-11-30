@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, ExternalLink, Fuel, Route as RouteIcon, Trash2, Truck, X } from "lucide-react";
-import { ApiError, get, post, upload, errorText } from "../api";
+import { ApiError, get, post, upload, errorText, apiUrl } from "../api";
 import { shrinkAll } from "../images";
 import { enqueue, isOffline, outboxAvailable } from "../outbox";
 import { OutboxList } from "../components/Outbox";
@@ -23,7 +23,7 @@ export interface Entry {
 interface MyVehicle { id: number; label: string; legal_entity_id: number; tank_liters: number | null; fuel_norm: number | null; meter?: "km" | "engine_hours" }
 export interface Mine { vehicles: MyVehicle[]; items: Entry[]; can: { trip: boolean; fuel: boolean }; today: string; max_photos: number; delete_hours: number }
 
-const photoUrl = (id: number, thumb = false) => `/api/entries/photos/${id}${thumb ? "?thumb=true" : ""}`;
+const photoUrl = (id: number, thumb = false) => apiUrl(`/entries/photos/${id}${thumb ? "?thumb=true" : ""}`);
 export const plateOf = (label: string) => label.split(" · ")[0];
 const shift = (iso: string, days: number) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); };
 export const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);

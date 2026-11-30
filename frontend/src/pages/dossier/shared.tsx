@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Archive, CheckCircle2, Clock, Download, ExternalLink, FileText, ImagePlus, Pencil, Plus, RotateCcw, Truck, Upload, User as UserIcon, X,
 } from "lucide-react";
-import { patch, post, upload } from "../../api";
+import { patch, post, upload, apiUrl } from "../../api";
 import { fmtDate, fmtMoney, fmtSize, plural } from "../../format";
 import { Alert, Badge, Button, ConfirmModal, Field, Modal, useForm, useToast } from "../../ui";
 
@@ -27,7 +27,7 @@ export const MAX_FILES = 10;
 export const ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf";
 
 export const fileUrl = (id: number, opts: { thumb?: boolean; download?: boolean } = {}) =>
-  `/api/dossier/files/${id}${opts.thumb ? "?thumb=true" : opts.download ? "?download=true" : ""}`;
+  apiUrl(`/dossier/files/${id}${opts.thumb ? "?thumb=true" : opts.download ? "?download=true" : ""}`);
 
 /* ---------------- сроки ---------------- */
 

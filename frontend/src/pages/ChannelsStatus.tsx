@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { get } from "../api";
 import { fmtDateTime } from "../format";
 import { Alert, Badge, Card, PageHeader, QueryState, Table } from "../ui";
+import { MobileAppAdmin } from "../components/MobileAppAdmin";
 
 interface Status {
   telegram: { enabled: boolean; bot: string; linked_users: number };
@@ -26,10 +27,11 @@ export function ChannelsStatus() {
   const d = q.data;
   return (
     <>
-      <PageHeader title="Telegram и почта" sub="Уведомления вне сайта. Включаются ключами в файле настроек сервера; пока ключей нет, всё работает только на сайте" />
+      <PageHeader title="Telegram, почта и приложение" sub="Уведомления вне сайта. Включаются ключами в файле настроек сервера; пока ключей нет, всё работает только на сайте" />
       <QueryState q={q}>
         {d && (
           <div className="stack">
+            <MobileAppAdmin />
             {!d.telegram.enabled && !d.email.enabled && <Alert tone="info">Ни Telegram, ни почта не подключены. Что нужно добавить в файл <span className="mono">.env</span>, описано в документации («Telegram-и-почта.md»).</Alert>}
             {(d.telegram.enabled || d.email.enabled) && !d.public_url && <Alert tone="warning">Не задан адрес сайта (<span className="mono">PUBLIC_URL</span>): сообщения придут без ссылки на страницу.</Alert>}
             <div className="grid cols-2">

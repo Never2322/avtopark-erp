@@ -1,0 +1,14 @@
+{
+  "identifier": "mobile",
+  "description": "Телефон: уведомления (разрешение Android, FCM-токен).",
+  "platforms": [
+    "android",
+    "iOS"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "notifications:default"
+  ]
+}

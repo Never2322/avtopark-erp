@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, Archive, Camera, Download, Plus, Search, X, type LucideIcon, Inbox } from "lucide-react";
-import { get, patch, post, qs, upload } from "../api";
+import { get, patch, post, qs, upload, apiUrl } from "../api";
 import { shrinkAll } from "../images";
 import { WorklogPreview } from "../components/WorklogPreview";
 import { useAuth } from "../auth";
@@ -147,7 +147,7 @@ export function Registry({ resource, sub, icon, emptyHint, actions, createExtra 
               ))}
               <label className="check"><input type="checkbox" checked={read("archived") === "1"} onChange={(e) => change({ archived: e.target.checked ? "1" : "" })} /> Архив</label>
               <span className="spacer" />
-              <a className="btn" href={`/api/${resource}/export.xlsx${qs(exportParams)}`} download><Download size={16} aria-hidden /> В Excel</a>
+              <a className="btn" href={apiUrl(`/${resource}/export.xlsx${qs(exportParams)}`)} download><Download size={16} aria-hidden /> В Excel</a>
             </div>
             {m.states.length > 0 && (
               <div style={{ padding: "12px 14px 0" }}>

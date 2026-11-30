@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, ChevronLeft, ChevronRight, FileSpreadsheet, FileText } from "lucide-react";
-import { get, post, qs, errorText, ApiError } from "../api";
+import { get, post, qs, errorText, ApiError, apiUrl } from "../api";
 import { fmtDate, fmtDateTime, fmtMoney, fmtNum, todayIso } from "../format";
 import { useEntityParam, useUrlState } from "../hooks";
 import { Alert, Button, Card, Empty, Field, Modal, PageHeader, QueryState, useToast } from "../ui";
@@ -301,8 +301,8 @@ export function ReportView() {
       <PageHeader crumb={<Link to="/reports">Отчёты</Link>} title={d?.title ?? "Отчёт"} sub={d?.note}
         actions={d?.can.export ? (
           <div className="row wrap">
-            <a className="btn" href={`/api/reports/${name}/export.xlsx${qs(exportParams)}`}><FileSpreadsheet size={16} aria-hidden /> Скачать в Excel</a>
-            <a className="btn" href={`/api/reports/${name}/export.csv${qs(exportParams)}`}><FileText size={16} aria-hidden /> CSV</a>
+            <a className="btn" href={apiUrl(`/reports/${name}/export.xlsx${qs(exportParams)}`)}><FileSpreadsheet size={16} aria-hidden /> Скачать в Excel</a>
+            <a className="btn" href={apiUrl(`/reports/${name}/export.csv${qs(exportParams)}`)}><FileText size={16} aria-hidden /> CSV</a>
           </div>) : undefined} />
       <div className="stack">
         <div className="toolbar report-period">

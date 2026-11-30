@@ -6,6 +6,7 @@ import { ApiError, post, errorText } from "../api";
 import { Alert, Button, Card, Field, PageHeader, useForm, useToast } from "../ui";
 import { playSound, setSound, useSound } from "../sound";
 import { disablePush, enablePush, pushState, type PushState } from "../push";
+import { appVersion, enableAppPush, isApp } from "../native";
 import { ProfileEditor, useMyProfile } from "../components/ProfileEditor";
 import { ChannelsCard } from "../components/ChannelsCard";
 
@@ -129,6 +130,37 @@ function SoundCard() {
 
 /** Уведомления браузера: приходят на это устройство, даже когда сайт закрыт. */
 function PushCard() {
+  if (isApp()) return <AppPushCard />;
+  return <WebPushCard />;
+}
+
+/** В приложении «Контур»: уведомления через Firebase. */
+function AppPushCard() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const ver = appVersion();
+  const on = async () => {
+    setBusy(true);
+    const err = await enableAppPush(true);
+    setBusy(false);
+    if (err) toast.error(err); else toast.success("Уведомления включены на этом телефоне");
+  };
+  return (
+    <Card title="Уведомления на телефон">
+      <div className="stack-sm">
+        <p style={{ margin: 0 }}>Сообщения из чатов и уведомления придут на телефон, даже когда приложение закрыто.</p>
+        <div className="row wrap" style={{ gap: 6 }}>
+          <Button variant="primary" icon={BellRing} loading={busy} onClick={on}>Включить уведомления</Button>
+          <Button icon={Send} onClick={() => post("/push/test").then(() => toast.success("Проверочное уведомление отправлено"), (e) => toast.error(errorText(e)))}>Прислать проверочное</Button>
+        </div>
+        <p className="muted small" style={{ margin: 0 }}>Приложение «Контур»{ver ? ` ${ver}` : ""}. Интерфейс обновляется сам, по воздуху.</p>
+      </div>
+    </Card>
+  );
+}
+
+/** В браузере: уведомления браузера (Web Push). */
+function WebPushCard() {
   const toast = useToast();
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);

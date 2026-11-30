@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Clock, Download, Plus, Printer, Weight } from "lucide-react";
-import { errorText, get, put, qs } from "../api";
+import { errorText, get, put, qs, apiUrl } from "../api";
 import { useAuth } from "../auth";
 import { useUrlState } from "../hooks";
 import { fmtMoney, fmtNum, todayIso } from "../format";
@@ -82,7 +82,7 @@ export function Timesheet() {
             {sheet.can_mode && <Button icon={tons ? Clock : Weight} onClick={switchMode} title="Переключить табель этого юрлица">{tons ? "Считать в часах" : "Считать в тоннах"}</Button>}
             {tons && <Link className="btn" to={`/garbage-salary${qs({ month })}`}><Weight size={16} aria-hidden /> Зарплата мусоровозов</Link>}
             {sheet.can_add && !tons && <Link className="btn" to="/worklog"><Plus size={16} aria-hidden /> Внести часы</Link>}
-            {sheet.can_export && <a className="btn" href={`/api/timesheet/export.xlsx${qs({ month, legal_entity_id: entity })}`} download><Download size={16} aria-hidden /> В Excel</a>}
+            {sheet.can_export && <a className="btn" href={apiUrl(`/timesheet/export.xlsx${qs({ month, legal_entity_id: entity })}`)} download><Download size={16} aria-hidden /> В Excel</a>}
             <Link className="btn" to={`/print/timesheet${qs({ month, entity })}`} target="_blank"><Printer size={16} aria-hidden /> Печать</Link>
           </>
         )} />

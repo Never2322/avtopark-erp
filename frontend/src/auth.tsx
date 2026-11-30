@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { get, post, setCsrf } from "./api";
 import { setTimezone } from "./format";
 import { rememberUser } from "./offline";
+import { forgetAppPush } from "./native";
 
 export interface Me {
   id: number;
@@ -122,6 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       logout: async () => {
         try {
+          await forgetAppPush();
           await post("/auth/logout");
         } finally {
           setSessionExpired(false);

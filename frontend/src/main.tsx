@@ -10,6 +10,7 @@ import { ToastProvider } from "./ui";
 import { App } from "./App";
 import "./styles.css";
 import { unlockSoundOnFirstGesture } from "./sound";
+import { installAppDownloads, otaConfirm } from "./native";
 
 unlockSoundOnFirstGesture();
 
@@ -42,3 +43,7 @@ createRoot(document.getElementById("root")!).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// приложение «Контур»: интерфейс отрисовался — эта сборка рабочая (иначе через два запуска откат на прошлую)
+setTimeout(() => { void otaConfirm(); }, 3000);
+installAppDownloads();

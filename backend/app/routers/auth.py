@@ -94,17 +94,29 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     audit.log(db, p, "login.ok", "user", user.id, remember=body.remember)
     payload = me_payload(db, p)
     db.commit()
-    response.set_cookie(COOKIE, token, max_age=int(ttl.total_seconds()), httponly=True, samesite="lax",
-                        secure=s.cookie_secure, path="/")
+    if from_app(request):
+        # приложение и сервер — разные адреса: cookie должна уходить и в запросах приложения (SameSite=None требует https)
+        response.set_cookie(COOKIE, token, max_age=int(ttl.total_seconds()), httponly=True, samesite="none", secure=True, path="/")
+    else:
+        response.set_cookie(COOKIE, token, max_age=int(ttl.total_seconds()), httponly=True, samesite="lax",
+                            secure=s.cookie_secure, path="/")
     return payload
 
 
+def from_app(request: Request) -> bool:
+    """Запрос пришёл из мобильного приложения «Контур» (по заголовку Origin, который браузер ставит сам)."""
+    return request.headers.get("origin", "").rstrip("/") in get_settings().app_origin_list
+
+
 @router.post("/logout")
-def logout(response: Response, p: Principal = Depends(current_even_if_password_temporary), db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, p: Principal = Depends(current_even_if_password_temporary), db: Session = Depends(get_db)):
     p.session.revoked_at = utcnow()
     audit.log(db, p, "logout", "user", p.id)
     db.commit()
-    response.delete_cookie(COOKIE, path="/")
+    if from_app(request):
+        response.delete_cookie(COOKIE, path="/", samesite="none", secure=True)
+    else:
+        response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 
 

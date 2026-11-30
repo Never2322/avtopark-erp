@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, Camera, CheckCircle2, ChevronLeft, ChevronRight, ExternalLink, ImagePlus, Pencil, Search, Undo2, Wrench, X } from "lucide-react";
-import { ApiError, errorText, get, patch, post, upload } from "../api";
+import { ApiError, errorText, get, patch, post, upload, apiUrl } from "../api";
 import { fmtDate, fmtDateTime, plural, todayIso } from "../format";
 import { shrinkAll } from "../images";
 import { useAuth } from "../auth";
@@ -32,7 +32,7 @@ interface Options {
   requests: { id: number; number: number; title: string; status: string }[]; today: string; max_photos: number; what_max: number;
 }
 
-const photoUrl = (id: number, thumb = false) => `/api/repair-photos/photos/${id}${thumb ? "?thumb=true" : ""}`;
+const photoUrl = (id: number, thumb = false) => apiUrl(`/repair-photos/photos/${id}${thumb ? "?thumb=true" : ""}`);
 const modelOf = (label: string) => label.split(" · ")[1] ?? "";
 const photos = (n: number) => `${n} ${plural(n, "фото", "фото", "фото")}`;
 

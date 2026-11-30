@@ -18,6 +18,14 @@ export const setCsrf = (token: string) => {
   csrf = token;
 };
 
+/** Внутри мобильного приложения «Контур» интерфейс лежит на телефоне, а сервер — по адресу, который сообщает приложение. */
+const NATIVE = (globalThis as { __KONTUR__?: { server?: string; shell?: string } }).__KONTUR__;
+export const IN_APP = !!NATIVE?.server;
+/** Адрес сервера: в браузере — пусто (тот же сайт), в приложении — полный адрес. */
+export const API_ORIGIN = NATIVE?.server?.replace(/\/+$/, "") ?? "";
+/** Полный адрес запроса к серверу: apiUrl("/chats/avatar/5") → «/api/chats/avatar/5» или «https://сервер/api/chats/avatar/5». */
+export const apiUrl = (path: string) => `${API_ORIGIN}/api${path}`;
+
 export type Params = Record<string, string | number | boolean | null | undefined>;
 
 export function qs(params?: Params): string {
@@ -36,11 +44,11 @@ export async function api<T = any>(method: string, url: string, body?: unknown, 
   if (method !== "GET" && csrf) headers["X-CSRF-Token"] = csrf;
   let res: Response;
   try {
-    res = await fetch("/api" + url + qs(params), {
+    res = await fetch(apiUrl(url + qs(params)), {
       method,
       headers,
       body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
-      credentials: "same-origin",
+      credentials: IN_APP ? "include" : "same-origin",          // приложение и сервер — разные адреса: cookie входа отправляем явно
       signal,
     });
   } catch {
