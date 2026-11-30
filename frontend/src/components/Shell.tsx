@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BellRing, Building2, Camera, CalendarCheck, CalendarClock, CalendarDays, ChevronDown, ChevronRight, ClipboardList, DatabaseBackup, Gauge, LayoutDashboard, LogOut, Menu, PencilLine, ScrollText, Search, ShieldCheck,
   Truck, User as UserIcon, UserCheck, UserCog, Users, UsersRound, Wrench, FolderOpen, NotebookPen, ShoppingCart, ReceiptText, Receipt, Megaphone, Newspaper, Boxes, ArrowLeftRight, BarChart3, FileUp, Hourglass, ListOrdered, MapPin, Recycle, Signpost, CalendarRange, Send, Settings, Wallet, Weight, X, type LucideIcon,
-  PiggyBank, Fuel, Shovel,
+  PiggyBank, Fuel, Shovel, MessagesSquare,
 } from "lucide-react";
 import { ConnectionBar, useOutboxSync } from "./Outbox";
 import { BellMenu, useNotifSummary } from "./Bell";
@@ -17,7 +17,7 @@ import { SECTIONS } from "../sections";
 import { Empty } from "../ui";
 
 /** sub: заголовок подраздела внутри группы (есть у каждого пункта подраздела, показывается над первым видимым: если первый скрыт правами, заголовок не пропадает); words: как ещё люди называют этот раздел (для поиска). */
-export interface Item { id?: string; to: string; label: string; icon: LucideIcon; any: string[]; end?: boolean; badge?: "pending" | "reminders" | "news"; unless?: string[]; all?: string[]; feature?: Feat | Feat[]; noFeature?: Feat; sub?: string; words?: string }
+export interface Item { id?: string; to: string; label: string; icon: LucideIcon; any: string[]; end?: boolean; badge?: "pending" | "reminders" | "news" | "chat"; unless?: string[]; all?: string[]; feature?: Feat | Feat[]; noFeature?: Feat; sub?: string; words?: string }
 /** Что включено человеку по закреплённой машине: тоннаж, счётчик ходок (самосвал), маршруты, мусоровоз. */
 type Feat = "tonnage" | "hauls" | "routes" | "garbage";
 export interface Group { key: string; title: string; icon: LucideIcon; tone: string; items: Item[]; flat?: boolean }
@@ -34,6 +34,7 @@ const NAV: Group[] = [
     items: [
       { to: "/", label: "Главная", icon: LayoutDashboard, any: ["dashboard.view"], end: true, words: "сводка начало" },
       { id: "my-truck", to: "/", label: "Мой мусоровоз", icon: Recycle, any: ["loaders.view_own"], unless: ["dashboard.view"], end: true, words: "грузчик машина маршрут замечание" },
+      { to: "/chats", label: "Чаты", icon: MessagesSquare, any: [], badge: "chat", words: "сообщения переписка написать мессенджер личные" },
       { to: "/calendar", label: "Календарь", icon: CalendarClock, any: ["calendar.view"], words: "даты сроки события" },
       { to: "/reminders", label: "Напоминания", icon: BellRing, any: ["reminders.view"], badge: "reminders", words: "сроки то просрочено" },
       { to: "/announcements", label: "Объявления", icon: Megaphone, any: ["announcements.view"], badge: "news", words: "новости сообщения" },
@@ -261,7 +262,9 @@ export function Shell() {
 
   const notif = useNotifSummary();
   const news = notif.data?.news_unread ?? 0;
-  const badgeOf = (b?: Item["badge"]) => (b === "pending" ? pending.data?.items.length ?? 0 : b === "reminders" ? due.data?.due ?? 0 : b === "news" ? news : 0);
+  // непрочитанные сообщения в чатах: проверяются раз в 20 секунд
+  const chatUnread = useQuery({ queryKey: ["chats-unread"], queryFn: () => get<{ unread: number }>("/chats/unread"), refetchInterval: 20_000 });
+  const badgeOf = (b?: Item["badge"]) => (b === "pending" ? pending.data?.items.length ?? 0 : b === "reminders" ? due.data?.due ?? 0 : b === "news" ? news : b === "chat" ? chatUnread.data?.unread ?? 0 : 0);
 
   const canSearch = canAny("vehicles.view", "vehicles.view_own");
   const roleNames = Array.from(new Set(me!.roles.map((r) => r.name))).join(", ");
@@ -274,7 +277,8 @@ export function Shell() {
   // («Внести часы», «Мои записи», «Счётчик ходок»…): ограничения «только водителю мусоровоза» и «не офису» к ним не применяются
   const boss = me!.roles.some((r) => r.code === "admin" || r.code === "director");
   const visible = (i: Item) => {
-    if (!canAny(...i.any) || (i.all && !i.all.every((k) => can(k)))) return false;
+    // пустой список прав — пункт для всех (например, «Чаты»)
+    if ((i.any.length > 0 && !canAny(...i.any)) || (i.all && !i.all.every((k) => can(k)))) return false;
     if (boss) return !BOSS_SKIP.has(i.id ?? "");
     return !(i.unless && canAny(...i.unless)) && [i.feature ?? []].flat().every((f) => !!me!.features?.[f]) && !(i.noFeature && me!.features?.[i.noFeature]);
   };
@@ -356,7 +360,7 @@ export function Shell() {
                         <NavLink to={i.to} end={i.end} title={i.label} className={({ isActive }) => `nav-link ${isActive || here?.item === i ? "active" : ""}`}>
                           <i.icon size={17} aria-hidden />
                           <span className="nav-label">{i.label}</span>
-                          {n > 0 && <span className="count" title={i.badge === "pending" ? "Ждут проверки" : i.badge === "reminders" ? "Наступило" : "Адресовано вам, не открыто"}>{n}</span>}
+                          {n > 0 && <span className="count" title={i.badge === "pending" ? "Ждут проверки" : i.badge === "reminders" ? "Наступило" : i.badge === "chat" ? "Непрочитанные сообщения" : "Адресовано вам, не открыто"}>{n}</span>}
                         </NavLink>
                       </div>
                     );

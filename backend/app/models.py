@@ -1627,3 +1627,39 @@ class GarbageDayCrew(Base):
     created_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     __table_args__ = (UniqueConstraint("work_date", "vehicle_id", "employee_id", name="uq_garbage_day_crew"),)
+
+
+# ---------------------------------------------------------------- чаты между пользователями
+
+class Chat(Base):
+    """Чат: личный (двое) или общий (несколько человек с названием). У личного direct_key «меньший id:больший id» — второй такой же не создать."""
+    __tablename__ = "chats"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    is_group: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sql_text("false"))
+    title: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    direct_key: Mapped[str | None] = mapped_column(String(40), unique=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
+    last_message_at: Mapped[dt.datetime | None] = mapped_column(TS)
+
+
+class ChatMember(Base):
+    """Участник чата. last_read_id — до какого сообщения человек дочитал (по нему считаются непрочитанные и «прочитано» у автора)."""
+    __tablename__ = "chat_members"
+    chat_id: Mapped[int] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    last_read_id: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    joined_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
+    left_at: Mapped[dt.datetime | None] = mapped_column(TS)
+
+
+class ChatMessage(Base):
+    """Сообщение в чате. Автор может удалить своё: текст стирается, остаётся отметка «сообщение удалено»."""
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    text: Mapped[str] = mapped_column(String(2000))
+    created_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
+    deleted_at: Mapped[dt.datetime | None] = mapped_column(TS)
+    __table_args__ = (Index("ix_chat_messages_chat", "chat_id", "id"),)

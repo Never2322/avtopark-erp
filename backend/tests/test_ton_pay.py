@@ -214,4 +214,6 @@ def test_entities_are_separated(world, make_client):
     assert card["tons"] == 10 and card["tons_amount"] == 6000
     b = make_client("dir_b")
     sheet = b.get("/timesheet", params={"month": MONTH}).json()
-    assert all(r["employee_id"] != world.d1 for r in sheet["rows"]) or sheet["totals"]["total"] == 0
+    # в табеле «Беты» у водителя только талон «Беты» (5 т × 600 = 3 000 ₽), талона «Альфы» на 6 000 ₽ там нет
+    mine = [r for r in sheet["rows"] if r["employee_id"] == world.d1]
+    assert sum(r["totals"]["total"] for r in mine) == 3000 and sheet["totals"]["total"] == 3000

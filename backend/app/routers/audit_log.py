@@ -64,6 +64,7 @@ ACTIONS = {
     "maintenance.done": "ТО отмечено выполненным",
     "timesheet.save": "Табель: изменены отметки", "timesheet.fill": "Табель: месяц заполнен автоматически",
     "timesheet.export": "Выгрузка табеля",
+    "timesheet.mode": "Табель: в тоннах или в часах",
     "reminders.export": "Выгрузка напоминаний", "reports.export": "Выгрузка отчёта",
     "repair_photos.create": "Фото ремонта: добавлен результат ремонта", "repair_photos.update": "Фото ремонта: изменено описание",
     "repair_photos.photo.add": "Фото ремонта: добавлены фото", "repair_photos.photo.remove": "Фото ремонта: фото убрано",

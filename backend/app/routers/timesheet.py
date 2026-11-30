@@ -3,11 +3,17 @@
 
 Отметок (явка, отпуск, больничный) в табеле нет: в клетке дня стоит сумма за этот день, справа итог по человеку, внизу итог за день по всем.
 Табель ведётся отдельно по каждому юрлицу: в сетку попадают те, кто в этом месяце работает в выбранном юрлице (по записям «место работы»
-в карточке сотрудника), и те, у кого в месяце есть часы. Чтобы видеть суммы, нужны права «Табель: смотреть» и «Часы работы и ремонта: смотреть».
+в карточке сотрудника), и те, у кого в месяце есть часы или тонны в «Зарплате мусоровозов». Чтобы видеть суммы, нужны права «Табель: смотреть»
+и «Часы работы и ремонта: смотреть».
+
+Табель в тоннах (ИП Батрединов и любое юрлицо, где его включили): в клетке дня — тонны, вывезенные сотрудником (у грузчика — тонны его машины),
+итог — зарплата за тонны ровно как в «Зарплате мусоровозов». Часы работы и ремонта в таком табеле не учитываются.
+Юрлицо, в названии которого есть «Батрединов», считается в тоннах сразу; переключить можно кнопкой на странице табеля.
 """
 import datetime as dt
 
 from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
@@ -16,13 +22,30 @@ from app.common import fail
 from app.db import get_db
 from app.exporting import check_format, table_response
 from app.deps import Principal, current, require
-from app.models import Employee, EmploymentAssignment, LegalEntity, WorkLog
+from app.models import AppSetting, Employee, EmploymentAssignment, LegalEntity, WeighTicket, WorkLog
 from app.registry import allowed_entities
 from app.resources import job_today
 from app.services import payroll as pay
 from app.services import timesheet as ts
 
 router = APIRouter(prefix="/timesheet", tags=["Табель"])
+MODE_KEY = "timesheet_tons"
+
+
+class ModeIn(BaseModel):
+    legal_entity_id: int
+    tons: bool
+
+
+def tons_mode(db: Session, ent: LegalEntity) -> bool:
+    """Табель этого юрлица в тоннах? Явный выбор на странице; без него — да для «ИП Батрединов» (там вся зарплата за тонны)."""
+    row = db.get(AppSetting, MODE_KEY)
+    chosen = (row.value or {}) if row else {}
+    if ent.id in chosen.get("on", []):
+        return True
+    if ent.id in chosen.get("off", []):
+        return False
+    return "батрединов" in f"{ent.name} {ent.short_name or ''}".lower()
 
 
 def _month(raw: str | None) -> dt.date:
@@ -52,8 +75,8 @@ def _entity(db: Session, p: Principal, code: str, legal_entity_id: int | None) -
     return ent
 
 
-def _people(db: Session, ent_id: int, first: dt.date, last: dt.date) -> list[tuple[Employee, list[EmploymentAssignment]]]:
-    """Кто в сетке: работает в юрлице в этом месяце или уже внёс часы в нём."""
+def _people(db: Session, ent_id: int, first: dt.date, last: dt.date, extra: set[int] | None = None) -> list[tuple[Employee, list[EmploymentAssignment]]]:
+    """Кто в сетке: работает в юрлице в этом месяце, уже внёс часы в нём или есть в «Зарплате мусоровозов» юрлица (extra)."""
     has_hours = select(WorkLog.id).where(WorkLog.employee_id == Employee.id, WorkLog.legal_entity_id == ent_id, WorkLog.archived_at.is_(None),
                                          WorkLog.work_date >= first, WorkLog.work_date <= last).exists()
     works = select(EmploymentAssignment.id).where(
@@ -62,7 +85,8 @@ def _people(db: Session, ent_id: int, first: dt.date, last: dt.date) -> list[tup
         or_(EmploymentAssignment.ended_on.is_(None), EmploymentAssignment.ended_on >= first)).exists()
     emps = db.scalars(select(Employee).where(or_(and_(works, Employee.archived_at.is_(None),
                                                       or_(Employee.hired_on.is_(None), Employee.hired_on <= last),
-                                                      or_(Employee.fired_on.is_(None), Employee.fired_on >= first)), has_hours))
+                                                      or_(Employee.fired_on.is_(None), Employee.fired_on >= first)), has_hours,
+                                                 Employee.id.in_(extra or [0])))
                       .order_by(Employee.last_name, Employee.first_name, Employee.id)).all()
     ids = [e.id for e in emps]
     assigns: dict[int, list[EmploymentAssignment]] = {}
@@ -76,12 +100,65 @@ def _name(e: Employee) -> str:
     return " ".join(x for x in (e.last_name, e.first_name, e.middle_name) if x)
 
 
+def _tons_cells(garbage: dict) -> dict[int, dict[int, dict]]:
+    """{сотрудник: {день: {tons, trips, total}}} из «Зарплаты мусоровозов» (за день может быть несколько машин — складываются)."""
+    out: dict[int, dict[int, dict]] = {}
+    for day in garbage["days"]:
+        n = dt.date.fromisoformat(day["date"]).day
+        for x in day["people"]:
+            if not x["tons"] and not x["sum"]:
+                continue
+            c = out.setdefault(x["employee_id"], {}).setdefault(n, {"tons": 0.0, "trips": 0, "total": 0.0})
+            c["tons"] = round(c["tons"] + x["tons"], 3)
+            c["trips"] += x["trips"]
+            c["total"] = round(c["total"] + x["sum"], 2)
+    return out
+
+
 def build(db: Session, p: Principal, ent: LegalEntity, first: dt.date, code: str = "timesheet.view") -> dict:
+    from app.routers.garbage_pay import build_for
     last = first.replace(day=ts.month_days(first))
-    people = _people(db, ent.id, first, last)
+    garbage = build_for(db, WeighTicket.legal_entity_id == ent.id, first, last)
+    in_garbage = {m["employee_id"] for m in garbage["month"]}
+    people = _people(db, ent.id, first, last, in_garbage)
     today = job_today()
     days = [{"n": d, "wd": ts.WEEKDAYS[dt.date(first.year, first.month, d).weekday()], "off": dt.date(first.year, first.month, d).weekday() >= 5,
              "today": dt.date(first.year, first.month, d) == today} for d in range(1, last.day + 1)]
+    base = {
+        "month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}", "month_gen": ts.MONTHS_GEN[first.month - 1],
+        "legal_entity": {"id": ent.id, "name": ent.short_name or ent.name, "full_name": ent.name},
+        "entities": [x for x in allowed_entities(db, p, code) if p.can("worklog.view", x["id"])], "days": days,
+        "can_export": p.can("timesheet.export", ent.id), "can_add": p.can("worklog.create", ent.id), "can_mode": p.can("worklog.edit", ent.id),
+    }
+    if tons_mode(db, ent):
+        cells_by = _tons_cells(garbage)
+        rows, day_tons, day_money = [], {}, {}
+        grand = {"tons": 0.0, "trips": 0, "total": 0.0}
+        # в табеле в тоннах — только те, у кого в месяце есть тонны, и оформленные в юрлице мусоровозчики (у остальных клетки пустые)
+        for e, assigns in people:
+            cells = cells_by.get(e.id, {})
+            if not cells and e.id not in in_garbage and not e.is_driver:
+                continue
+            tot = {"tons": round(sum(c["tons"] for c in cells.values()), 3), "trips": sum(c["trips"] for c in cells.values()),
+                   "total": round(sum(c["total"] for c in cells.values()), 2)}
+            rows.append({"employee_id": e.id, "name": _name(e), "position": next((x.position for x in assigns if x.position), "") or e.position,
+                         "archived": e.archived_at is not None, "days": {str(n): c for n, c in sorted(cells.items())},
+                         "totals": {**tot, "work_h": 0, "repair_h": 0, "work": tot["total"], "repair": 0}, "worked_days": len(cells)})
+            for n, c in cells.items():
+                day_money[n] = day_money.get(n, 0.0) + c["total"]
+            for k in grand:
+                grand[k] += tot[k]
+        # тонны и ходки за день и за месяц — по машинам: тонны машины есть и у водителя, и у грузчиков, складывать людей нельзя
+        for d in garbage["days"]:
+            n = dt.date.fromisoformat(d["date"]).day
+            day_tons[n] = day_tons.get(n, 0.0) + d["tons"]
+        grand["tons"], grand["trips"] = garbage["tons"], garbage["trips"]
+        return {**base, "mode": "tons", "rows": rows,
+                "day_totals": {str(n): round(v, 2) for n, v in sorted(day_money.items())},
+                "day_tons": {str(n): round(v, 3) for n, v in sorted(day_tons.items())},
+                "totals": {"tons": round(grand["tons"], 3), "trips": grand["trips"], "total": round(grand["total"], 2),
+                           "work": round(grand["total"], 2), "repair": 0, "work_h": 0, "repair_h": 0},
+                "garbage_total": garbage["total"]}
     paid = pay.month_pay(db, ent.id, first, last, [e.id for e, _ in people])
     day_sums: dict[int, float] = {}
     grand = {k: 0.0 for k in ("work_h", "repair_h", "work", "repair", "total")}
@@ -98,19 +175,38 @@ def build(db: Session, p: Principal, ent: LegalEntity, first: dt.date, code: str
             day_sums[n] = day_sums.get(n, 0.0) + pay.num(c["total"])
         for k in grand:
             grand[k] += pay.num(tot[k])
-    return {
-        "month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}", "month_gen": ts.MONTHS_GEN[first.month - 1],
-        "legal_entity": {"id": ent.id, "name": ent.short_name or ent.name, "full_name": ent.name},
-        "entities": [x for x in allowed_entities(db, p, code) if p.can("worklog.view", x["id"])], "days": days, "rows": rows,
-        "day_totals": {str(n): round(v, 2) for n, v in sorted(day_sums.items())}, "totals": {k: round(v, 2) for k, v in grand.items()},
-        "can_export": p.can("timesheet.export", ent.id), "can_add": p.can("worklog.create", ent.id),
-    }
+    return {**base, "mode": "hours", "rows": rows,
+            "day_totals": {str(n): round(v, 2) for n, v in sorted(day_sums.items())}, "totals": {k: round(v, 2) for k, v in grand.items()}}
 
 
 @router.get("")
 def sheet(month: str = "", legal_entity_id: int | None = None, p: Principal = Depends(require("timesheet.view")), db: Session = Depends(get_db)):
     ent = _entity(db, p, "timesheet.view", legal_entity_id)
     return build(db, p, ent, _month(month))
+
+
+@router.put("/mode")
+def set_mode(body: ModeIn, p: Principal = Depends(require("timesheet.view")), db: Session = Depends(get_db)):
+    """Табель юрлица в тоннах или в часах. Менять может тот, кто правит часы работы в этом юрлице."""
+    ent = db.get(LegalEntity, body.legal_entity_id)
+    if ent is None or not p.can("timesheet.view", ent.id):
+        raise fail(404, "not_found", "Юридическое лицо не найдено")
+    if not p.can("worklog.edit", ent.id):
+        raise fail(403, "forbidden", "Переключать табель может тот, кто правит часы работы в этом юрлице")
+    row = db.get(AppSetting, MODE_KEY)
+    value = dict(row.value or {}) if row else {}
+    on = [x for x in value.get("on", []) if x != ent.id]
+    off = [x for x in value.get("off", []) if x != ent.id]
+    (on if body.tons else off).append(ent.id)
+    value = {"on": on, "off": off}
+    if row:
+        row.value = value
+        row.updated_by_id = p.user.id
+    else:
+        db.add(AppSetting(key=MODE_KEY, value=value, updated_by_id=p.user.id))
+    audit.log(db, p, "timesheet.mode", "legal_entity", ent.id, ent.id, tons=body.tons)
+    db.commit()
+    return {"tons": body.tons}
 
 
 @router.get("/export.{fmt}")
@@ -120,6 +216,21 @@ def export(fmt: str, month: str = "", legal_entity_id: int | None = None, p: Pri
     first = _month(month)
     data = build(db, p, ent, first, "timesheet.export")
     n = len(data["days"])
+    if data["mode"] == "tons":
+        tday = lambda cell: round(cell["tons"], 3) if cell else None
+        rows = [["№", "ФИО", "Должность"] + list(range(1, n + 1)) + ["Дней", "Ходок", "Тонн", "Начислено за тонны, ₽"]]
+        for i, r in enumerate(data["rows"], 1):
+            t = r["totals"]
+            rows.append([i, r["name"], r["position"] or None] + [tday(r["days"].get(str(d))) for d in range(1, n + 1)]
+                        + [r["worked_days"], t["trips"], t["tons"], round(t["total"], 2)])
+        t = data["totals"]
+        rows.append([None, "Итого за день, т", None] + [data["day_tons"].get(str(d)) for d in range(1, n + 1)]
+                    + [None, t["trips"], t["tons"], round(t["total"], 2)])
+        audit.log(db, p, "timesheet.export", "timesheet", None, ent.id, month=data["month"], rows=len(data["rows"]))
+        db.commit()
+        kinds = ["num", None, None] + ["num"] * n + ["num", "num", "num", "money"]
+        colors = [7, 0, 4] + [1] * n + [2, 3, 5, 0]
+        return table_response(fmt, f"timesheet-{data['month']}", "Табель (тонны)", rows, kinds, {"colors": colors, "freeze": 2})
     day = lambda cell: round(cell["total"], 2) if cell else None
     rows: list[list] = [["№", "ФИО", "Должность"] + list(range(1, n + 1)) + ["Часов работы", "Часов ремонта", "Работа, ₽", "Ремонт, ₽", "Итого, ₽"]]
     for i, r in enumerate(data["rows"], 1):

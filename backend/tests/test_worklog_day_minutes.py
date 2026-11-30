@@ -95,3 +95,44 @@ def test_uds_bills_are_not_in_repairs_report(world, make_client):
     labels = [c["label"] for c in by_v["columns"]]
     assert "Мешки, ₽" not in labels and "Триммеры и их ТО, ₽" not in labels and "Ручной инструмент и перчатки, ₽" not in labels
     assert by_v["totals"][-1] == 5000
+
+
+def test_timesheet_in_tons_for_batredinov(world, make_client):
+    from app.models import Employee, LegalEntity
+    d, _ = ton_driver(world, make_client, rate=600)
+    with session_factory()() as db:
+        # грузчик не оформлен в юрлице («места работы» нет), но ездит на мусоровозе — раньше в табель не попадал
+        e = Employee(last_name="Носов", first_name="Иван", position="грузчик")
+        db.add(e)
+        db.flush()
+        lid = e.id
+        db.add(LoaderAssignment(vehicle_id=world.va1, employee_id=lid, started_on=FIRST))
+        db.commit()
+    ticket(world, world.d1, "10")
+    ticket(world, world.d1, "2.5")
+    day = d.get("/garbage-salary").json()["days"][0]
+    d.put("/garbage-salary/rate", {"date": day["date"], "vehicle_id": day["vehicle_id"], "employee_id": lid, "rate": "200"})
+    n = str(FIRST.day)
+    sheet = d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()
+    assert sheet["mode"] == "hours"
+    rows = {r["employee_id"]: r for r in sheet["rows"]}
+    assert rows[lid]["days"][n]["work"] == 2500                                          # теперь и в обычном табеле
+    with session_factory()() as db:
+        db.get(LegalEntity, world.A).name = "ИП Батрединов С. А. Х."
+        db.commit()
+    sheet = d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()
+    assert sheet["mode"] == "tons" and sheet["can_mode"]
+    rows = {r["employee_id"]: r for r in sheet["rows"]}
+    assert rows[world.d1]["days"][n] == {"tons": 12.5, "trips": 2, "total": 7500.0}
+    assert rows[lid]["days"][n]["tons"] == 12.5 and rows[lid]["totals"]["total"] == 2500
+    # вывезено машиной 12,5 т: у водителя и грузчика они одни и те же — в итоге не удваиваются
+    assert sheet["totals"]["tons"] == 12.5 and sheet["totals"]["trips"] == 2 and sheet["totals"]["total"] == 10000 == sheet["garbage_total"]
+    assert sheet["day_tons"][n] == 12.5
+    x = d.get("/timesheet/export.xlsx", params={"month": MONTH, "legal_entity_id": world.A})
+    assert x.status_code == 200
+    # можно переключить обратно в часы и снова в тонны
+    assert make_client("drv1").put("/timesheet/mode", {"legal_entity_id": world.A, "tons": False}).status_code in (403, 404)
+    assert d.put("/timesheet/mode", {"legal_entity_id": world.A, "tons": False}).status_code == 200
+    assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "hours"
+    d.put("/timesheet/mode", {"legal_entity_id": world.A, "tons": True})
+    assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "tons"

@@ -1,15 +1,16 @@
-// Три темы: чёрная (по умолчанию, как было раньше), светлая и багровая. Выбор хранится в браузере.
+// Темы: чёрная (по умолчанию), светлая, багровая, изумрудная, неоновая и янтарная. Выбор хранится в браузере.
 // Первый кадр рисует маленький скрипт в index.html, чтобы страница не мигала тёмным перед другой темой.
 import { useSyncExternalStore } from "react";
 
-export type Theme = "dark" | "light" | "crimson";
-export const THEMES: { id: Theme; label: string }[] = [{ id: "dark", label: "Чёрная" }, { id: "light", label: "Светлая" }, { id: "crimson", label: "Багровая" }];
+export type Theme = "dark" | "light" | "crimson" | "emerald" | "violet" | "amber";
+export const THEMES: { id: Theme; label: string }[] = [{ id: "dark", label: "Чёрная" }, { id: "light", label: "Светлая" }, { id: "crimson", label: "Багровая" },
+  { id: "emerald", label: "Изумрудная" }, { id: "violet", label: "Неоновая" }, { id: "amber", label: "Янтарная" }];
 const KEY = "erp-theme";
-const COLOR: Record<Theme, string> = { dark: "#040915", light: "#EDF2FA", crimson: "#0D0207" };
+const COLOR: Record<Theme, string> = { dark: "#040915", light: "#EDF2FA", crimson: "#0D0207", emerald: "#020C0A", violet: "#07030F", amber: "#0C0803" };
 const listeners = new Set<() => void>();
 
 function stored(): Theme {
-  try { const v = localStorage.getItem(KEY); return v === "light" || v === "crimson" ? v : "dark"; } catch { return "dark"; }
+  try { const v = localStorage.getItem(KEY); return v && Object.prototype.hasOwnProperty.call(COLOR, v) ? (v as Theme) : "dark"; } catch { return "dark"; }
 }
 
 let current: Theme = stored();

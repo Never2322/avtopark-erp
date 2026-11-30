@@ -33,6 +33,7 @@ import { Reminders } from "./pages/Reminders";
 import { Notifications } from "./pages/Notifications";
 import { AnnouncementCard, Announcements } from "./pages/Announcements";
 import { News, NewsCard } from "./pages/News";
+import { Chats } from "./pages/Chats";
 import { Timesheet } from "./pages/Timesheet";
 import { MyTime } from "./pages/MyTime";
 import { HoursEntry } from "./pages/HoursEntry";
@@ -139,6 +140,8 @@ export function App() {
         <Route path="calendar" element={<Guard any={["calendar.view"]}><Calendar /></Guard>} />
         <Route path="reminders" element={<Guard any={["reminders.view"]}><Reminders /></Guard>} />
         <Route path="notifications" element={<Notifications />} />
+        <Route path="chats" element={<Chats />} />
+        <Route path="chats/:id" element={<Chats />} />
         <Route path="announcements" element={<Guard any={["announcements.view"]}><Announcements /></Guard>} />
         <Route path="announcements/:id" element={<Guard any={["announcements.view"]}><AnnouncementCard /></Guard>} />
         <Route path="news" element={<Guard any={["announcements.read_own"]}><News /></Guard>} />
