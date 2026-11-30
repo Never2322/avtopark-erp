@@ -170,6 +170,8 @@ const NAV: Group[] = [
  * техники её не показываем, даже если при настройке меню в неё перетащили какой-то пункт: такие пункты встают на своё обычное место. */
 /** Повторы, которые руководителю не нужны: «Мой мусоровоз» ведёт на ту же главную, а «Тоннаж»/«Мои маршруты» для самосвала — копии пунктов из группы мусоровозов. */
 const BOSS_SKIP = new Set(["my-truck", "tonnage-dump", "my-routes-other"]);
+/** Группы меню, которые не показываем генеральному директору (по ключу: название группу можно переименовать). */
+const GEN_DIRECTOR_HIDDEN = new Set(["repair"]);
 const GARBAGE_OFFICE = ["route_plan.view", "route_notes.view", "weigh_tickets.view", "worklog.view", "garbage_routes.view", "assignments.manage"];
 const garbageAllowed = (feature: boolean | undefined, canAny: (...p: string[]) => boolean) => !!feature || canAny(...GARBAGE_OFFICE);
 
@@ -285,7 +287,10 @@ export function Shell() {
     if (boss) return !BOSS_SKIP.has(i.id ?? "");
     return !(i.unless && canAny(...i.unless)) && [i.feature ?? []].flat().every((f) => !!me!.features?.[f]) && !(i.noFeature && me!.features?.[i.noFeature]);
   };
-  const groups = regroup(full, visible, boss || garbageAllowed(me!.features?.garbage, canAny)).filter((g) => g.items.length > 0);
+  // генеральному директору группа «Ремонт и склад» не нужна — как бы её ни переименовали в настройке меню (ищем по ключу группы)
+  const genOnly = me!.roles.some((r) => r.code === "gen_director") && !me!.roles.some((r) => r.code === "admin" || r.code === "director");
+  const groups = regroup(full, visible, boss || garbageAllowed(me!.features?.garbage, canAny))
+    .filter((g) => g.items.length > 0 && !(genOnly && GEN_DIRECTOR_HIDDEN.has(g.key)));
 
   // где человек сейчас: самый подходящий пункт меню (самый длинный адрес) и его группа
   let here: { group: Group; item: Item } | null = null;
