@@ -9,9 +9,9 @@
 import datetime as dt
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -321,3 +321,72 @@ def set_tariffs(eid: int, body: TariffsIn, p: Principal = Depends(current), db: 
     audit.log(db, p, "employee.pay_tariffs", "employee", e.id, None, name=full_name(e), changes=changes, recalculated=recalculated)
     db.commit()
     return {"work_tariff_id": e.work_tariff_id, "repair_tariff_id": e.repair_tariff_id, "recalculated": recalculated}
+
+
+# ---------------------------------------------------------------- работа и ремонт за один день
+
+class DayPart(BaseModel):
+    hours: str = Field(default="", max_length=12)          # «7:30» — часы и минуты, в часе 60 минут
+    tariff_id: int | None = None
+
+
+class DayIn(BaseModel):
+    employee_id: int
+    work_date: dt.date
+    legal_entity_id: int
+    vehicle_id: int | None = None
+    work: DayPart = DayPart()
+    repair: DayPart = DayPart()
+    description: str = Field(default="", max_length=500)
+
+
+@router.post("/day", status_code=201)
+def enter_day(body: DayIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """В один день человек и работал на линии, и стоял на ремонте: две записи за раз, у каждой свои часы и свой тариф.
+    Сначала проверяются обе части (и что вместе с уже внесённым не больше 24 часов), потом сохраняются обе — или ни одной."""
+    if not p.can("worklog.create", body.legal_entity_id):
+        raise fail(403, "forbidden", "Нет права вносить часы в этом юрлице")
+    emp = db.get(Employee, body.employee_id)
+    if emp is None or emp.archived_at is not None:
+        raise fail(422, "validation", "Выберите сотрудника из списка", "employee_id")
+    parts = [(k, part) for k, part in (("work", body.work), ("repair", body.repair)) if part.hours.strip()]
+    if not parts:
+        raise HTTPException(422, {"code": "validation", "message": "Впишите часы работы, часы ремонта или и то и другое", "field": None,
+                                  "fields": {"work_hours": "Впишите часы работы или ремонта"}})
+    errors: dict[str, str] = {}
+    hours: dict[str, Decimal] = {}
+    for k, part in parts:
+        h = pay.parse_hm(part.hours)
+        if h is None or h <= 0:
+            errors[f"{k}_hours"] = "Впишите часы и минуты: 8:00, 7:30 или 0:45"
+            continue
+        hours[k] = h
+        e = pay.check_entry(db, emp=emp, entity_id=body.legal_entity_id, work_date=body.work_date, kind=k, hours=h, vehicle_id=body.vehicle_id,
+                            description=body.description, today=job_today())
+        for f, msg in e.items():
+            errors[{"hours": f"{k}_hours", "tariff_id": f"{k}_tariff_id"}.get(f, f)] = msg
+        if not part.tariff_id and pay.snapshot(db, emp, k)["tariff_id"] is None:
+            errors[f"{k}_tariff_id"] = "Выберите тариф: в карточке сотрудника для него тариф не назначен"
+    if len(hours) == 2 and not errors:
+        had = Decimal(db.scalar(select(func.coalesce(func.sum(WorkLog.hours), 0)).where(
+            WorkLog.employee_id == emp.id, WorkLog.work_date == body.work_date, WorkLog.archived_at.is_(None))) or 0)
+        if had + hours["work"] + hours["repair"] > 24:
+            errors["repair_hours"] = f"Вместе с работой и уже внесённым ({pay.hm_text(had)} ч) получается больше 24 часов в сутках"
+    if errors:
+        raise HTTPException(422, {"code": "validation", "message": "Проверьте отмеченные поля", "field": None, "fields": errors})
+    saved = []
+    try:
+        for k, part in parts:
+            data = {"work_date": body.work_date.isoformat(), "kind": k, "hours": pay.hm_text(hours[k]), "vehicle_id": body.vehicle_id,
+                    "description": body.description if k == "repair" else "",                 # что делали — только к ремонту
+                    "legal_entity_id": body.legal_entity_id, "employee_id": emp.id, "tariff_id": part.tariff_id}
+            obj, _w = save(db, RESOURCES["worklog"], p, data, None, code="worklog.create")
+            saved.append(obj)
+    except HTTPException:
+        for obj in saved:                                   # вторая запись не прошла — первую тоже не оставляем
+            db.delete(db.get(WorkLog, obj.id))
+        db.commit()
+        raise
+    amt = pay.amounts(db, saved)
+    return {"items": [{"id": o.id, "kind": o.kind, "kind_label": WORKLOG_KINDS[o.kind], "hours": pay.hm_text(o.hours), "rate_text": pay.rate_text(o),
+                       "amount": pay.num(amt[o.id])} for o in saved]}

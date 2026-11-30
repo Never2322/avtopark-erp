@@ -196,6 +196,14 @@ def parse_one(f: F, raw: Any) -> Any:
         if f.lo is not None and n < f.lo:
             raise Invalid({f.name: "Не меньше %s" % f.lo})
         return n
+    if f.kind == "hm":
+        from app.services.payroll import parse_hm
+        h = parse_hm(raw)
+        if h is None:
+            raise Invalid({f.name: "Впишите часы и минуты: 8:00, 7:30 или 0:45 (минуты двумя цифрами, меньше 60)"})
+        if f.lo is not None and h < f.lo:
+            raise Invalid({f.name: "Укажите часы и минуты, например 8:00 или 2:30"})
+        return h
     if f.kind in ("money", "decimal"):
         return _money(raw, f)
     if f.kind == "date":
@@ -378,6 +386,9 @@ def _xl_cell(f: F, it: dict):
         return dt.date.fromisoformat(str(v)[:10])
     if f.kind == "datetime":
         return local_naive(dt.datetime.fromisoformat(str(v)))
+    if f.kind == "hm" and v not in (None, ""):
+        from app.services.payroll import hm_text
+        return hm_text(v)
     if f.kind in ("money", "decimal", "int") and isinstance(v, (int, float)):
         return v
     return v

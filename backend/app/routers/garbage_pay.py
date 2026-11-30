@@ -55,9 +55,14 @@ def num(x) -> float:
 
 def build(db: Session, p: Principal, first: dt.date, last: dt.date, legal_entity_id: int | None) -> dict:
     sc = entity_filter(p, "worklog.view", legal_entity_id)
+    return build_for(db, sc.cond(WeighTicket.legal_entity_id), first, last)
+
+
+def build_for(db: Session, ent_cond, first: dt.date, last: dt.date) -> dict:
+    """То же без проверки прав: ent_cond — условие на юрлицо талона. Отсюда же берёт заработок табель (services/payroll.month_pay)."""
     tickets = list(db.scalars(select(WeighTicket).where(
         WeighTicket.ticket_date >= first, WeighTicket.ticket_date <= last, WeighTicket.archived_at.is_(None), WeighTicket.driver_id.is_not(None),
-        sc.cond(WeighTicket.legal_entity_id)).order_by(WeighTicket.ticket_date, WeighTicket.id)))
+        ent_cond).order_by(WeighTicket.ticket_date, WeighTicket.id)))
     groups: dict[tuple[dt.date, int], dict] = {}
     for t in tickets:
         g = groups.setdefault((t.ticket_date, t.vehicle_id), {"ent": t.legal_entity_id, "trips": 0, "tons": Decimal(0), "pending": 0, "drivers": {}})

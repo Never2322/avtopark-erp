@@ -105,7 +105,7 @@ def test_mechanic_enters_hours_driver_sees_pay(world, make_client):
     it = r.json()["item"]
     assert it["kind"] == "work" and it["hours"] == 8 and it["employee"] and it["can_delete"] is True
     assert not ({"amount", "rate_text", "no_rate"} & set(it))              # механик денег не видит
-    r = enter(mech, world.d1, kind="repair", hours="2,5", description="Менял гидравлический шланг")
+    r = enter(mech, world.d1, kind="repair", hours="2:30", description="Менял гидравлический шланг")
     assert r.status_code == 201, r.text
     page = drv.get("/payroll/mine").json()
     assert page["totals"] == {"work_h": 8, "repair_h": 2.5, "work": 3600, "repair": 750, "total": 4350}
@@ -144,7 +144,7 @@ def test_mechanic_entry_rules(world, make_client):
     mech = make_client("mech_a")
     # ремонт без описания, нулевые и дробные часы, будущее, слишком старое, лишнее за сутки
     assert "description" in fields(enter(mech, world.d1, kind="repair"))
-    for bad in ("0", "-1", "abc", "25", "2,55", "nan", ""):
+    for bad in ("0", "-1", "abc", "25", "2:75", "nan", ""):
         r = enter(mech, world.d1, hours=bad)
         assert r.status_code == 422 and "hours" in fields(r), bad
     assert "work_date" in fields(enter(mech, world.d1, work_date=(TODAY + dt.timedelta(days=1)).isoformat()))
@@ -317,7 +317,7 @@ def test_office_picks_tariff_by_hand_and_money_is_counted(world, make_client):
     mk_tariff(d, "Заказчик: самосвал", "customer", "hour", 3000)
     # в карточке сотрудника тарифа нет, но офис выбирает тариф прямо в записи
     disp = make_client("disp_a")
-    r = office_post(disp, world, tariff_id=ekc, hours="7,5")
+    r = office_post(disp, world, tariff_id=ekc, hours="7:30")
     assert r.status_code == 201, r.text
     j = r.json()
     assert j["amount"] == 7500 and j["tariff_id"] == ekc and j["tariff_id_label"] == "Экскаватор, час" and j["rate_text"].startswith("1 000")
@@ -441,7 +441,7 @@ def test_salary_report_totals_by_employee_tariff_and_vehicle(world, make_client)
     office_post(disp, world, work_date=days[0].isoformat(), kind="repair", description="Мост", tariff_id=rep, hours="2")
     office_post(disp, world, work_date=days[0].isoformat(), kind="repair", description="Ещё мост", tariff_id=rep, hours="1")   # сутки платят один раз
     if len(days) > 1:
-        office_post(disp, world, work_date=days[1].isoformat(), tariff_id=ekc, hours="4,5", vehicle_id=world.va1)
+        office_post(disp, world, work_date=days[1].isoformat(), tariff_id=ekc, hours="4:30", vehicle_id=world.va1)
     # запись другого месяца в отчёт не попадает
     first = TODAY.replace(day=1)
     prev = first - dt.timedelta(days=1)

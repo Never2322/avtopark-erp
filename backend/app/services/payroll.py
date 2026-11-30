@@ -6,6 +6,7 @@
 Часовой тариф: часы × ставка. Дневной: ставка один раз за день и вид; вторая запись того же дня и вида даёт 0.
 """
 import datetime as dt
+import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import func, select
@@ -211,7 +212,7 @@ def amounts(db: Session, logs: list[WorkLog]) -> dict[int, Decimal]:
         elif l.unit == "day":
             out[l.id] = money(l.rate) if first_of.get((l.employee_id, l.work_date, l.kind)) == l.id else Decimal(0)
         else:
-            out[l.id] = money(Decimal(l.hours) * Decimal(l.rate))
+            out[l.id] = money(Decimal(minutes_of(l.hours)) * Decimal(l.rate) / 60)
     return out
 
 
@@ -245,7 +246,7 @@ def _day_amounts(logs: list) -> dict[int, Decimal]:
     for l in sorted(logs, key=lambda x: x.id):
         if l.unit == "day":
             first.setdefault(l.kind, l.id)
-    return {l.id: (money(l.rate) if first.get(l.kind) == l.id else Decimal(0)) if l.unit == "day" else money(Decimal(l.hours) * Decimal(l.rate)) for l in logs}
+    return {l.id: (money(l.rate) if first.get(l.kind) == l.id else Decimal(0)) if l.unit == "day" else money(Decimal(minutes_of(l.hours)) * Decimal(l.rate) / 60) for l in logs}
 
 
 class _Draft:
@@ -267,8 +268,8 @@ def preview_entry(db: Session, *, emp: Employee, work_date: dt.date, kind: str, 
         t = pay_tariff(db, emp, kind) if kind in WORKLOG_KINDS else None
         source = "card" if t is not None else "none"
     try:
-        h = Decimal(str(hours).replace(",", ".")) if str(hours or "").strip() else None
-        h = h if h is not None and h.is_finite() and 0 < h <= WORKLOG_MAX_HOURS else None
+        h = parse_hm(hours) if str(hours or "").strip() else None           # «7:30» (в часе 60 минут)
+        h = h if h is not None and 0 < h <= WORKLOG_MAX_HOURS else None
     except Exception:
         h = None
     day = [l for l in db.scalars(select(WorkLog).where(WorkLog.employee_id == emp.id, WorkLog.work_date == work_date, WorkLog.archived_at.is_(None))
@@ -302,13 +303,20 @@ def month_pay(db: Session, entity_id: int, first: dt.date, last: dt.date, emp_id
         cell[f"{l.kind}_h"] += Decimal(l.hours)
         cell[l.kind] += amt[l.id]
         cell["total"] += amt[l.id]
-    tickets = db.scalars(select(WeighTicket).where(WeighTicket.legal_entity_id == entity_id, WeighTicket.driver_id.in_(emp_ids), WeighTicket.archived_at.is_(None),
-                                                    WeighTicket.ticket_date >= first, WeighTicket.ticket_date <= last, WeighTicket.tons.is_not(None)))
-    for r in ton_rows(db, tickets):                     # водителям с тарифом «за тонну» работа считается по талонам весов
-        cell = _cell(out, r["ticket"].driver_id, r["ticket"].ticket_date.day)
-        cell["work"] += r["amount"]
-        cell["total"] += r["amount"]
-        cell["tons"] = cell.get("tons", Decimal(0)) + r["tons"]          # ключ «tons» только у дней с талонами
+    # мусоровозы: заработок за тонны водителей и грузчиков ровно как в «Зарплате мусоровозов» (со ставками, проставленными на день,
+    # и грузчиками, вписанными в экипаж вручную): поставили ставку там — она сразу в табеле
+    from app.routers.garbage_pay import build_for
+    wanted = set(emp_ids)
+    for day in build_for(db, WeighTicket.legal_entity_id == entity_id, first, last)["days"]:
+        n = dt.date.fromisoformat(day["date"]).day
+        for x in day["people"]:
+            if x["employee_id"] not in wanted or not x["tons"]:
+                continue
+            cell = _cell(out, x["employee_id"], n)
+            amount = Decimal(str(x["sum"]))
+            cell["work"] += amount
+            cell["total"] += amount
+            cell["tons"] = cell.get("tons", Decimal(0)) + Decimal(str(x["tons"]))    # ключ «tons» только у дней с талонами
     return out
 
 
@@ -326,6 +334,38 @@ def totals(cells: dict[int, dict]) -> dict:
 
 def num(x) -> float:
     return float(Decimal(str(x)))
+
+
+def minutes_of(hours) -> int:
+    """Часы → целые минуты: 7,5 → 450; 7,3333 → 440. Деньги считаются по минутам: 20 минут по 600 ₽/ч = ровно 200 ₽."""
+    return int((Decimal(str(hours)) * 60).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def hours_of(minutes: int) -> Decimal:
+    return (Decimal(minutes) / 60).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
+def hm_text(hours) -> str:
+    """Часы для людей: 7:30, 0:20."""
+    m = minutes_of(hours)
+    return f"{m // 60}:{m % 60:02d}"
+
+
+def parse_hm(raw) -> Decimal | None:
+    """«7:30», «7.30», «7,30», «7 ч 30 мин», «7» → часы (7,5). Минуты — двумя цифрами и меньше 60. Не разобрать — None."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float, Decimal)):
+        return hours_of(minutes_of(raw))
+    t = str(raw).strip().lower().replace("мин", "").replace("м", "").replace("ч", ":").replace(" ", "")
+    t = t.rstrip(":")
+    m = re.fullmatch(r"(\d{1,2})(?:[:.,](\d{2}))?", t)
+    if not m:
+        return None
+    h, mins = int(m.group(1)), int(m.group(2) or 0)
+    if mins >= 60:
+        return None
+    return hours_of(h * 60 + mins)
 
 
 def check_entry(db: Session, *, emp: Employee, entity_id: int | None, work_date: dt.date | None, kind: str | None, hours, vehicle_id: int | None,
@@ -347,11 +387,11 @@ def check_entry(db: Session, *, emp: Employee, entity_id: int | None, work_date:
     if h is not None and not h.is_finite():
         h = None
     if h is None or h <= 0:
-        e["hours"] = "Укажите часы, например 8 или 2,5"
+        e["hours"] = "Укажите часы и минуты, например 8:00 или 2:30"
     elif h > WORKLOG_MAX_HOURS:
         e["hours"] = f"В сутках не больше {WORKLOG_MAX_HOURS} часов"
-    elif h * 10 != (h * 10).to_integral_value():
-        e["hours"] = "Часы с точностью до десятых: 2,5 или 7,3"
+    elif abs(h * 60 - minutes_of(h)) > Decimal("0.01"):
+        e["hours"] = "Часы с точностью до минуты: 2:30 или 7:20"
     if kind == "repair" and len((description or "").strip()) < 3:
         e["description"] = "Напишите, что делали на ремонте"
     if entity_id is None:
@@ -371,7 +411,7 @@ def check_entry(db: Session, *, emp: Employee, entity_id: int | None, work_date:
             q = q.where(WorkLog.id != exclude_id)
         had = Decimal(db.scalar(q) or 0)
         if had + h > WORKLOG_MAX_HOURS:
-            e["hours"] = f"За этот день уже внесено {had:g} ч: всего в сутках не больше {WORKLOG_MAX_HOURS}"
+            e["hours"] = f"За этот день уже внесено {hm_text(had)} ч: всего в сутках не больше {WORKLOG_MAX_HOURS}"
     return e
 
 

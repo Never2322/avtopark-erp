@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Hammer, Truck } from "lucide-react";
 import { get } from "../api";
-import { fmtDate, fmtMoney, fmtNum, plural, todayIso } from "../format";
+import { fmtHM, fmtDate, fmtMoney, fmtNum, todayIso } from "../format";
 import { Alert, Badge, Button, Card, Empty, PageHeader, QueryState } from "../ui";
 import { useUrlState } from "../hooks";
 
@@ -48,15 +48,15 @@ export function MyTime() {
               {d.tonnage ? (
                 <Card><span className="muted small">Работа по тоннам</span><strong className="pay-big">{fmtNum(d.tonnage.tons, 2)} т</strong><span>{fmtMoney(d.tonnage.tons_amount)} ₽</span></Card>
               ) : (
-                <Card><span className="muted small">Работа</span><strong className="pay-big">{fmtNum(d.totals.work_h)} ч</strong><span>{fmtMoney(d.totals.work)} ₽</span></Card>
+                <Card><span className="muted small">Работа</span><strong className="pay-big">{fmtHM(d.totals.work_h)} ч</strong><span>{fmtMoney(d.totals.work)} ₽</span></Card>
               )}
-              <Card><span className="muted small">Ремонт</span><strong className="pay-big">{fmtNum(d.totals.repair_h)} ч</strong><span>{fmtMoney(d.totals.repair)} ₽</span></Card>
+              <Card><span className="muted small">Ремонт</span><strong className="pay-big">{fmtHM(d.totals.repair_h)} ч</strong><span>{fmtMoney(d.totals.repair)} ₽</span></Card>
               <Card><span className="muted small">Итого за {d.title}</span><strong className="pay-big">{fmtMoney(d.totals.total)} ₽</strong><span className="muted small">до вычета налогов</span></Card>
             </div>
             <p className="muted small">Ваши тарифы. Работа: {tariffText(d.tariffs.work)}. Ремонт: {tariffText(d.tariffs.repair)}.</p>
             {d.tonnage && (
               <Alert tone="info">
-                Оплата за тонны: {fmtNum(d.tonnage.tons, 2)} т ({d.tonnage.tons_rate_text || `${fmtMoney(d.tonnage.tons_rate)} ₽/т`}) = {fmtMoney(d.tonnage.tons_amount)} ₽. Тонны берутся с талонов весов.{d.totals.work_h > 0 && <> Часы работы ({fmtNum(d.totals.work_h)} ч) записываются, но отдельно не оплачиваются.</>}
+                Оплата за тонны: {fmtNum(d.tonnage.tons, 2)} т ({d.tonnage.tons_rate_text || `${fmtMoney(d.tonnage.tons_rate)} ₽/т`}) = {fmtMoney(d.tonnage.tons_amount)} ₽. Тонны берутся с талонов весов.{d.totals.work_h > 0 && <> Часы работы ({fmtHM(d.totals.work_h)} ч) записываются, но отдельно не оплачиваются.</>}
                 {d.tonnage.tons_pending > 0 && <> Талонов без веса: {d.tonnage.tons_pending}. Они оплатятся, когда вес внесут.</>}
               </Alert>
             )}
@@ -70,7 +70,7 @@ export function MyTime() {
                         <strong>{fmtDate(it.work_date)}</strong>
                         <Badge tone={it.kind === "repair" ? "warning" : "info"}>{it.kind_label}</Badge>
                         {it.office_changed && <Badge>тип изменён в офисе</Badge>}
-                        <span>{fmtNum(it.hours)} {plural(Math.round(it.hours), "час", "часа", "часов")}</span>
+                        <span>{fmtHM(it.hours)} ч</span>
                         {it.vehicle && <span className="muted small"><Truck size={12} aria-hidden /> {it.vehicle}</span>}
                       </div>
                       {it.description && <div className="muted small">{it.description}</div>}

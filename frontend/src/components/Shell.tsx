@@ -166,6 +166,8 @@ const NAV: Group[] = [
 
 /** Группа «Мусоровозы» нужна водителю мусоровоза (за ним закреплён мусоровоз) и офису, который ведёт мусоровозы. Водителю самосвала и другой
  * техники её не показываем, даже если при настройке меню в неё перетащили какой-то пункт: такие пункты встают на своё обычное место. */
+/** Повторы, которые руководителю не нужны: «Мой мусоровоз» ведёт на ту же главную, а «Тоннаж»/«Мои маршруты» для самосвала — копии пунктов из группы мусоровозов. */
+const BOSS_SKIP = new Set(["my-truck", "tonnage-dump", "my-routes-other"]);
 const GARBAGE_OFFICE = ["route_plan.view", "route_notes.view", "weigh_tickets.view", "worklog.view", "garbage_routes.view", "assignments.manage"];
 const garbageAllowed = (feature: boolean | undefined, canAny: (...p: string[]) => boolean) => !!feature || canAny(...GARBAGE_OFFICE);
 
@@ -268,8 +270,15 @@ export function Shell() {
   const layout = useQuery({ queryKey: ["menu-layout"], queryFn: () => get<MenuLayoutRes>("/menu-layout"), staleTime: 5 * 60_000 });
   const full = useMemo(() => applyLayout(NAV, layout.data?.layout), [layout.data]);
   // что доступно этому человеку; пустые группы не показываются
-  const visible = (i: Item) => canAny(...i.any) && !(i.unless && canAny(...i.unless)) && (!i.all || i.all.every((k) => can(k))) && [i.feature ?? []].flat().every((f) => !!me!.features?.[f]) && !(i.noFeature && me!.features?.[i.noFeature]);
-  const groups = regroup(full, visible, garbageAllowed(me!.features?.garbage, canAny)).filter((g) => g.items.length > 0);
+  // администратор и директор видят в меню всё, на что у роли есть права — в том числе страницы водителя, механика и грузчика
+  // («Внести часы», «Мои записи», «Счётчик ходок»…): ограничения «только водителю мусоровоза» и «не офису» к ним не применяются
+  const boss = me!.roles.some((r) => r.code === "admin" || r.code === "director");
+  const visible = (i: Item) => {
+    if (!canAny(...i.any) || (i.all && !i.all.every((k) => can(k)))) return false;
+    if (boss) return !BOSS_SKIP.has(i.id ?? "");
+    return !(i.unless && canAny(...i.unless)) && [i.feature ?? []].flat().every((f) => !!me!.features?.[f]) && !(i.noFeature && me!.features?.[i.noFeature]);
+  };
+  const groups = regroup(full, visible, boss || garbageAllowed(me!.features?.garbage, canAny)).filter((g) => g.items.length > 0);
 
   // где человек сейчас: самый подходящий пункт меню (самый длинный адрес) и его группа
   let here: { group: Group; item: Item } | null = null;

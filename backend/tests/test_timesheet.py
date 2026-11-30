@@ -82,7 +82,7 @@ def test_money_per_day_and_month(world, make_client):
     day_t = mk_tariff(d, "Сутки", "work", "day", 3000)
     add_hours(d, world, world.d1, 3, 8, work)
     add_hours(d, world, world.d1, 3, 2, rep, kind="repair")
-    add_hours(d, world, world.d1, 5, "4,5", work)
+    add_hours(d, world, world.d1, 5, "4:30", work)
     add_hours(d, world, world.d2, 3, 1, day_t)
     add_hours(d, world, world.d2, 3, 6, day_t)                      # суточный тариф: один раз в день и вид
     data = sheet(d)

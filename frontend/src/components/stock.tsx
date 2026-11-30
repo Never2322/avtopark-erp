@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, get, post } from "../api";
+import { Plus } from "lucide-react";
+import { ApiError, errorText, get, post } from "../api";
 import { fmtMoney, todayIso } from "../format";
 import { Alert, Badge, Button, Field, FilterChips, Modal, Table, useForm, useToast, type Tone } from "../ui";
 
@@ -73,6 +74,23 @@ export function StockMoveModal({ kind: first = "receipt", itemId, entity, onClos
   const [part, setPart] = useState<CatalogPart | null>(null);
   const [manual, setManual] = useState({ name: "", sku: "", unit: "шт" });
   const isNew = v.kind === "receipt" && source !== "stock";
+  // новый поставщик прямо отсюда: сохраняется в справочник контрагентов и сразу выбирается
+  const [newSup, setNewSup] = useState<{ name: string; inn: string; phone: string } | null>(null);
+  const [added, setAdded] = useState<{ id: number; label: string }[]>([]);
+  const [supBusy, setSupBusy] = useState(false);
+  const [supErr, setSupErr] = useState("");
+  const addSupplier = async () => {
+    if (!newSup) return;
+    setSupBusy(true); setSupErr("");
+    try {
+      const r = await post<{ id: number; label: string; existed: boolean }>("/stock/suppliers", newSup);
+      setAdded((a) => [...a, { id: r.id, label: r.label }]);
+      f.set("counterparty_id", String(r.id));
+      qc.invalidateQueries({ queryKey: ["stock-options"] });
+      toast.success(r.existed ? `«${r.label}» уже был в списке — выбран` : `Поставщик «${r.label}» добавлен`);
+      setNewSup(null);
+    } catch (e) { setSupErr(errorText(e)); } finally { setSupBusy(false); }
+  };
   const many = !!o && Object.keys(o.entities).length > 1;
   const kinds = (o?.kinds ?? []).map((k) => ({ id: k.code, label: k.label }));
   const item = isNew ? undefined : o?.items.find((i) => String(i.id) === v.item_id);
@@ -198,13 +216,31 @@ export function StockMoveModal({ kind: first = "receipt", itemId, entity, onClos
               <Field label="Дата" error={f.errors.move_date}>
                 <input className="input" type="date" max={todayIso()} value={v.move_date} onChange={(e) => f.set("move_date", e.target.value)} />
               </Field>
-              {v.kind === "receipt" && o.suppliers.length > 0 && (
-                <Field label="Поставщик" error={f.errors.counterparty_id}>
-                  <select className="input" value={v.counterparty_id} onChange={(e) => f.set("counterparty_id", e.target.value)}>
-                    <option value="">— не указан —</option>
-                    {o.suppliers.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                  </select>
+              {v.kind === "receipt" && (
+                <Field label="Поставщик" error={f.errors.counterparty_id} hint="Нет в списке — нажмите «Новый поставщик»: вписываете один раз, дальше просто выбираете">
+                  <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                    <select className="input" value={v.counterparty_id} onChange={(e) => f.set("counterparty_id", e.target.value)} style={{ flex: 1, minWidth: 0 }}>
+                      <option value="">— не указан —</option>
+                      {[...o.suppliers, ...added.filter((a) => !o.suppliers.some((x) => x.id === a.id))].map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                    </select>
+                    <Button icon={Plus} onClick={() => setNewSup({ name: "", inn: "", phone: "" })} title="Новый поставщик">Новый</Button>
+                  </div>
                 </Field>
+              )}
+              {v.kind === "receipt" && newSup && (
+                <div className="field full sup-new">
+                  <span className="label">Новый поставщик</span>
+                  <div className="sup-new-row">
+                    <input className="input" autoFocus placeholder="Название, например ООО «Автодеталь»" value={newSup.name} maxLength={200} onChange={(e) => setNewSup({ ...newSup, name: e.target.value })} />
+                    <input className="input" placeholder="ИНН (можно не указывать)" inputMode="numeric" value={newSup.inn} maxLength={12} onChange={(e) => setNewSup({ ...newSup, inn: e.target.value })} />
+                    <input className="input" placeholder="Телефон" value={newSup.phone} maxLength={40} onChange={(e) => setNewSup({ ...newSup, phone: e.target.value })} />
+                  </div>
+                  {supErr && <span className="err" role="alert">{supErr}</span>}
+                  <div className="row" style={{ gap: 6 }}>
+                    <Button variant="primary" size="sm" loading={supBusy} disabled={newSup.name.trim().length < 2} onClick={addSupplier}>Добавить и выбрать</Button>
+                    <Button size="sm" onClick={() => { setNewSup(null); setSupErr(""); }}>Отмена</Button>
+                  </div>
+                </div>
               )}
               {(v.kind === "issue" || v.kind === "writeoff") && vehicles.length > 0 && (
                 <Field label="На какую машину" error={f.errors.vehicle_id} hint="Можно не указывать">

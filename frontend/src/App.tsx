@@ -59,6 +59,7 @@ import { StockMoves } from "./pages/StockMoves";
 import { ReportsIndex, ReportView } from "./pages/Reports";
 import { GarbageSalary } from "./pages/GarbageSalary";
 import { FuelCosts } from "./pages/FuelCosts";
+import { WorkDayButton } from "./components/WorkDayModal";
 import { Expenses } from "./pages/Expenses";
 import { VehicleCosts } from "./pages/VehicleCosts";
 
@@ -149,7 +150,8 @@ export function App() {
         <Route path="dossier/vehicles/:id" element={<Guard any={["vehicle_files.view"]}><VehicleFile /></Guard>} />
         {SECTIONS.map((x) => (
           <Route key={x.key} path={x.path} element={<Guard any={[`${x.key}.view`]}><Registry resource={x.key} sub={x.sub} icon={x.icon} emptyHint={x.empty} actions={tradeActions(x.key)}
-            createExtra={x.key === "weigh_tickets" ? <Link className="btn" to="/weigh-tickets/import"><FileSpreadsheet size={16} aria-hidden /> Загрузить из Excel</Link> : undefined} /></Guard>} />
+            createExtra={x.key === "weigh_tickets" ? <Link className="btn" to="/weigh-tickets/import"><FileSpreadsheet size={16} aria-hidden /> Загрузить из Excel</Link>
+              : x.key === "worklog" ? <WorkDayButton /> : undefined} /></Guard>} />
         ))}
         <Route path="entities" element={<Guard any={["legal_entities.view"]}><Entities /></Guard>} />
         <Route path="users" element={<Guard any={["users.view"]}><Users /></Guard>} />

@@ -1024,7 +1024,7 @@ class WorkLog(Audited, Voidable, Base):
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
     work_date: Mapped[dt.date] = mapped_column(Date)
     kind: Mapped[str] = mapped_column(String(8))
-    hours: Mapped[Decimal] = mapped_column(Numeric(4, 1))
+    hours: Mapped[Decimal] = mapped_column(Numeric(7, 4))         # часы с точностью до минуты: 7:30 = 7,5; 7:20 = 7,3333
     vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"))
     description: Mapped[str] = mapped_column(String(500), default="", server_default="")
     tariff_id: Mapped[int | None] = mapped_column(ForeignKey("tariffs.id", ondelete="SET NULL"))

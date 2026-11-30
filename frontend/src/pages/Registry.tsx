@@ -7,7 +7,7 @@ import { get, patch, post, qs, upload } from "../api";
 import { shrinkAll } from "../images";
 import { WorklogPreview } from "../components/WorklogPreview";
 import { useAuth } from "../auth";
-import { fmtDate, fmtDateTime, fmtMoney, fmtNum, todayIso } from "../format";
+import { fmtHM, fmtDate, fmtDateTime, fmtMoney, fmtNum, todayIso } from "../format";
 import { Page, useDebounced, useEntityParam } from "../hooks";
 import { Alert, Badge, Button, Card, ConfirmModal, Empty, Field, FilterChips, Modal, PageHeader, Pagination, QueryState, Table, Tone, useForm, useToast, type Column } from "../ui";
 
@@ -30,6 +30,7 @@ export function cell(f: { name: string; kind: string; options?: FieldMeta["optio
   if (v === null || v === undefined || v === "") return <span className="muted">—</span>;
   switch (f.kind) {
     case "money": return <span className="nowrap">{fmtMoney(v)}</span>;
+    case "hm": return <span className="nowrap">{fmtHM(Number(v))}</span>;
     case "decimal": return fmtNum(v, (f.places ?? 0) >= 3 ? 2 : 1);   // тонны и другие значения с тремя знаками показываем с двумя, остальное с одним
     case "int": case "number": return fmtNum(v, 0);
     case "date": return fmtDate(v);
@@ -94,7 +95,7 @@ export function Registry({ resource, sub, icon, emptyHint, actions, createExtra 
     ...(multiEntity ? [{ key: "_e", header: "Юрлицо", hideSm: true, render: (r: Row) => r.legal_entity || "—" }] : []),
     ...m.columns.filter((c) => c.first).map((c): Column<Row> => ({ key: c.name, header: c.label, render: (r) => <strong className="nowrap">{cell(c, r)}</strong> })),
     ...m.fields.filter((f) => f.list).map((f, i): Column<Row> => ({
-      key: f.name, header: f.kind === "money" || f.kind === "decimal" ? f.label : f.label, num: f.kind === "money" || f.kind === "int" || f.kind === "decimal", hideSm: i > 3,
+      key: f.name, header: f.kind === "money" || f.kind === "decimal" ? f.label : f.label, num: f.kind === "money" || f.kind === "int" || f.kind === "decimal" || f.kind === "hm", hideSm: i > 3,
       render: (r) => (i === 0 && !m.columns.some((c) => c.first) ? <strong>{cell(f, r)}</strong> : cell(f, r)),
     })),
     ...m.columns.filter((c) => !c.first).map((c): Column<Row> => ({ key: c.name, header: c.label, num: c.kind === "money" || c.kind === "number", render: (r) => cell(c, r) })),
@@ -208,7 +209,7 @@ function initialValues(meta: Meta, row: Row | null, entityId: number | null, def
   for (const f of meta.fields) {
     if (row) {
       const raw = row[f.name];
-      v[f.name] = f.kind === "bool" ? !!raw : raw === null || raw === undefined ? "" : f.kind === "money" || f.kind === "decimal" ? String(raw).replace(".", ",") : f.kind === "datetime" ? toLocalInput(String(raw)) : String(raw);
+      v[f.name] = f.kind === "bool" ? !!raw : raw === null || raw === undefined ? "" : f.kind === "money" || f.kind === "decimal" ? String(raw).replace(".", ",") : f.kind === "hm" ? fmtHM(Number(raw)) : f.kind === "datetime" ? toLocalInput(String(raw)) : String(raw);
     } else {
       const d = f.default;
       v[f.name] = f.kind === "bool" ? !!d : d !== null && d !== undefined ? String(d).replace(".", ",") : f.kind === "date" && f.required ? todayIso() : "";
@@ -304,7 +305,7 @@ export function RecordModal({ meta, row, onClose, onSaved, defaults, hide }: { m
       const list = f.suggest && meta.suggestions[f.name]?.length ? `sg-${meta.key}-${f.name}` : undefined;
       input = (
         <>
-          <input className="input" value={values[f.name]} disabled={disabled} aria-invalid={!!err} list={list} maxLength={f.max}
+          <input className="input" value={values[f.name]} disabled={disabled} aria-invalid={!!err} list={list} maxLength={f.max} placeholder={f.kind === "hm" ? "8:00" : undefined}
             inputMode={f.kind === "money" || f.kind === "decimal" ? "decimal" : f.kind === "int" ? "numeric" : undefined} onChange={(e) => set(f.name, e.target.value)} />
           {list && <datalist id={list}>{meta.suggestions[f.name].map((s) => <option key={s} value={s} />)}</datalist>}
         </>

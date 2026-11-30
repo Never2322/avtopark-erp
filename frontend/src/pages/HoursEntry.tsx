@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hammer, Trash2, Truck } from "lucide-react";
 import { ApiError, get, post } from "../api";
-import { fmtDate, fmtNum, plural } from "../format";
+import { fmtHM, fmtDate } from "../format";
 import { Alert, Badge, Button, Card, ConfirmModal, Empty, Field, PageHeader, QueryState, useForm, useToast } from "../ui";
 
 interface Person { id: number; name: string; position: string }
@@ -29,7 +29,7 @@ function EnterForm({ data }: { data: EnterData }) {
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["hours-entry"] });
       for (const k of ["my-time", "driver-home", "worklog", "timesheet"]) qc.invalidateQueries({ queryKey: [k] });
-      toast.success(`Записано: ${r.item.employee}, ${fmtNum(r.item.hours)} ч`);
+      toast.success(`Записано: ${r.item.employee}, ${fmtHM(r.item.hours)} ч`);
       for (const w of r.warnings) toast.error(w);
       sendId.current = newId();                                  // следующая запись — новая отправка
       f.setValues((v) => ({ ...v, employee_id: "", hours: "", vehicle_id: "", description: "" }));
@@ -57,8 +57,8 @@ function EnterForm({ data }: { data: EnterData }) {
           <Field label="Дата" error={f.errors.work_date}>
             <input className="input" type="date" value={f.values.work_date} min={data.min_date} max={data.today} onChange={(e) => f.set("work_date", e.target.value)} />
           </Field>
-          <Field label={repair ? "Сколько часов ремонтировал" : "Сколько часов работал"} error={f.errors.hours} hint="Например 8 или 2,5">
-            <input className="input" inputMode="decimal" value={f.values.hours} maxLength={5} onChange={(e) => f.set("hours", e.target.value)} />
+          <Field label={repair ? "Сколько часов ремонтировал" : "Сколько часов работал"} error={f.errors.hours} hint="Часы и минуты, в часе 60 минут: 8:00, 2:30 или 0:45">
+            <input className="input" inputMode="decimal" placeholder="8:00" value={f.values.hours} maxLength={6} onChange={(e) => f.set("hours", e.target.value)} />
           </Field>
         </div>
         <Field label="Техника (по желанию)" error={f.errors.vehicle_id}>
@@ -110,7 +110,7 @@ export function HoursEntry() {
                         <strong>{fmtDate(it.work_date)}</strong>
                         <span>{it.employee}</span>
                         <Badge tone={it.kind === "repair" ? "warning" : "info"}>{it.kind_label}</Badge>
-                        <span>{fmtNum(it.hours)} {plural(Math.round(it.hours), "час", "часа", "часов")}</span>
+                        <span>{fmtHM(it.hours)} ч</span>
                         {it.vehicle && <span className="muted small"><Truck size={12} aria-hidden /> {it.vehicle}</span>}
                       </div>
                       {it.description && <div className="muted small">{it.description}</div>}
@@ -128,7 +128,7 @@ export function HoursEntry() {
         )}
       </QueryState>
       {del && <ConfirmModal title="Убрать запись" danger confirmLabel="Убрать" reasonRequired={false}
-        text={`${fmtDate(del.work_date)}, ${del.employee}, ${del.kind_label.toLowerCase()}, ${fmtNum(del.hours)} ч. Из заработка сотрудника эта запись уйдёт.`} onConfirm={async () => { await remove(); }} onClose={() => setDel(null)} />}
+        text={`${fmtDate(del.work_date)}, ${del.employee}, ${del.kind_label.toLowerCase()}, ${fmtHM(del.hours)} ч. Из заработка сотрудника эта запись уйдёт.`} onConfirm={async () => { await remove(); }} onClose={() => setDel(null)} />}
     </>
   );
 }

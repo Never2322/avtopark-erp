@@ -20,7 +20,8 @@ export interface Sheet {
   can_export: boolean; can_add: boolean;
 }
 
-export const fmtH = (h: number) => String(h).replace(".", ",");
+/** Часы в табеле: целые — «8», с минутами — «7:30» (в часе 60 минут). */
+export const fmtH = (h: number) => { const m = Math.round(h * 60); return m % 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}` : String(m / 60); };
 /** Сумма в клетке дня: целые рубли (копейки видны в подсказке и в итогах). */
 export const cellMoney = (v: number) => (v ? fmtNum(Math.round(v), 0) : "");
 const payHint = (c: PayCell) => [c.work_h ? `Работа ${fmtH(c.work_h)} ч — ${fmtMoney(c.work)} ₽` : "", c.repair_h ? `Ремонт ${fmtH(c.repair_h)} ч — ${fmtMoney(c.repair)} ₽` : ""].filter(Boolean).join("; ");
@@ -119,7 +120,7 @@ export function Timesheet() {
                                   </td>
                                 );
                               })}
-                              <td className="ts-sum ts-hours num">{r.totals.work_h + r.totals.repair_h ? fmtH(Math.round((r.totals.work_h + r.totals.repair_h) * 10) / 10) : ""}</td>
+                              <td className="ts-sum ts-hours num">{r.totals.work_h + r.totals.repair_h ? fmtH(r.totals.work_h + r.totals.repair_h) : ""}</td>
                               <td className="ts-sum ts-total num" title={payHint(r.totals)}><strong>{r.totals.total ? fmtMoney(r.totals.total) : ""}</strong></td>
                             </tr>
                           ))}
@@ -128,7 +129,7 @@ export function Timesheet() {
                           <tr className="ts-pay-row ts-pay-total">
                             <th className="ts-name" scope="row"><strong>Итого за день, ₽</strong></th>
                             {sheet.days.map((d) => { const v = sheet.day_totals[String(d.n)] ?? 0; return <td key={d.n} className={`ts-amt ${d.off ? "off" : ""}`} title={v ? `${fmtMoney(v)} ₽` : undefined}>{cellMoney(v)}</td>; })}
-                            <td className="ts-sum ts-hours num">{fmtH(Math.round((sheet.totals.work_h + sheet.totals.repair_h) * 10) / 10)}</td>
+                            <td className="ts-sum ts-hours num">{fmtH(sheet.totals.work_h + sheet.totals.repair_h)}</td>
                             <td className="ts-sum ts-total num"><strong>{fmtMoney(sheet.totals.total)}</strong></td>
                           </tr>
                         </tfoot>

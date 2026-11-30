@@ -2070,3 +2070,13 @@ html[data-theme="light"] .login-wrap .login-stage .login-card { box-shadow: -10p
 .gs-add-select { margin-top: 6px; max-width: 240px; }
 .gs-del { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; vertical-align: middle; }
 .gs-del:hover { background: var(--hover); color: var(--error); }
+.wd-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.wd-part { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface); display: flex; flex-direction: column; gap: 10px; }
+.wd-part h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.wd-part h3 svg { color: var(--mint); }
+@media (max-width: 640px) { .wd-parts { grid-template-columns: 1fr; } }
+.sup-new { border: 1px dashed var(--border-strong); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.sup-new-row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; }
+@media (max-width: 640px) { .sup-new-row { grid-template-columns: 1fr; } }
+/* окна, которые открываются кнопками из шапки страницы, не должны прятаться под шапкой таблицы ниже */
+.page-head > * { z-index: auto; }

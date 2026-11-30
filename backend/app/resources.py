@@ -1066,7 +1066,7 @@ register(R(
         F("kind", "Что делал", "enum", options=WORKLOG_KINDS, default="work", required=True, locked=True, filter=True),
         F("vehicle_id", "Техника", "ref", ref="vehicle", hint="Какую технику водил или ремонтировал. Можно не указывать"),
         F("tariff_id", "Тариф", "ref", ref="pay_tariff", hint="По нему считаются деньги: ставка × часы. Если не выбрать, возьмётся тариф из карточки сотрудника"),
-        F("hours", "Часов", "decimal", places=1, lo=Decimal("0.1"), required=True, exact=True, hint="Например 8 или 2,5"),
+        F("hours", "Часы:минуты", "hm", lo=Decimal("0.0001"), required=True, exact=True, hint="Часы и минуты, в часе 60 минут: 8:00, 7:30 или 0:45"),
         F("description", "Что делали", "textarea", max=500, hint="Для ремонта обязательно: что именно делали"),
         F("client_id", "Код отправки", max=64, auto=True, list=False),
     ],

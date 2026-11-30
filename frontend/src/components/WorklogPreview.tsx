@@ -11,7 +11,7 @@ interface Preview {
   ok: boolean; message?: string; source?: "chosen" | "card" | "none"; tariff_name?: string; rate_text?: string; unit?: "hour" | "day"; rate?: number;
   hours?: number | null; day_hours_other?: number; day_other?: number; amount?: number | null; day_total?: number | null;
 }
-const fmtH = (h: number) => String(h).replace(".", ",");
+const fmtH = (h: number) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; };
 
 export function WorklogPreview({ values, editingId }: { values: Record<string, any>; editingId?: number }) {
   const key = { employee_id: values.employee_id, work_date: values.work_date, kind: values.kind, hours: String(values.hours ?? ""), tariff_id: values.tariff_id };

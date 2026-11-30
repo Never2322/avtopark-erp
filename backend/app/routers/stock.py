@@ -764,3 +764,33 @@ def receive_bill(bill_id: int, body: ReceiveIn, p: Principal = Depends(current),
     audit.log(db, p, "stock.receive_bill", "repair_bill", b.id, b.legal_entity_id, number=b.number, lines=posted, created_items=created, warehouse=wh.name)
     db.commit()
     return {"posted": posted, "created_items": created, "skipped": skipped}
+
+
+# ---------------------------------------------------------------- поставщики для прихода
+
+class SupplierIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    inn: str = Field(default="", max_length=12)
+    phone: str = Field(default="", max_length=40)
+
+
+@router.post("/suppliers", status_code=201)
+def add_supplier(body: SupplierIn, p: Principal = Depends(require("stock_moves.create")), db: Session = Depends(get_db)):
+    """Новый поставщик прямо из прихода на склад: вписали один раз — дальше он в списке. Такой же уже есть — возвращается он."""
+    name = " ".join(body.name.split())
+    inn = "".join(ch for ch in body.inn if ch.isdigit())
+    if inn and len(inn) not in (10, 12):
+        raise fail(422, "validation", "ИНН — 10 или 12 цифр, или оставьте пустым", "inn")
+    match = [func.lower(Counterparty.name) == name.lower()] + ([Counterparty.inn == inn] if inn else [])
+    same = db.scalar(select(Counterparty).where(Counterparty.archived_at.is_(None), or_(*match)).limit(1))
+    if same is not None:
+        if same.kind == "customer":
+            same.kind = "both"                                  # был только заказчиком — теперь и поставщик
+            db.commit()
+        return {"id": same.id, "label": same.name, "existed": True}
+    c = Counterparty(name=name, kind="supplier", inn=inn, phone=body.phone.strip(), created_by_id=p.id, updated_by_id=p.id)
+    db.add(c)
+    db.flush()
+    audit.log(db, p, "counterparties.create", "counterparties", c.id, None, name=name, from_="приход на склад")
+    db.commit()
+    return {"id": c.id, "label": c.name, "existed": False}

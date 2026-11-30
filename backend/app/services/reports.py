@@ -360,7 +360,9 @@ def report_repairs(c: Ctx) -> dict:
     if sc and ids:
         for vid, d, total, cat in c.db.execute(select(RepairBill.vehicle_id, RepairBill.bill_date, RepairBill.total, RepairBill.category).where(
                 RepairBill.vehicle_id.in_(ids), RepairBill.archived_at.is_(None), RepairBill.status != "cancelled", sc.cond(RepairBill.legal_entity_id),
-                RepairBill.bill_date >= first, RepairBill.bill_date <= last)):
+                RepairBill.bill_date >= first, RepairBill.bill_date <= last,
+                # счета УДС (триммеры, ручной инструмент и перчатки, мешки) — не ремонт техники: в этот отчёт не входят
+                RepairBill.category.is_(None) | RepairBill.category.not_in(COST_SECTIONS["uds"]))):
             k = (vid, d.strftime("%Y-%m"))
             by[k] = by.get(k, 0.0) + float(total)
             put_cat(vid, k[1], cat or "none", float(total))
@@ -385,7 +387,8 @@ def report_repairs(c: Ctx) -> dict:
     extras = []
     if sc and (cat_v or cat_m):
         kinds = [(k, f"{label_}, ₽") for k, label_ in (*BILL_CATEGORIES.items(), ("none", "Счета без категории"), ("requests", "Обращения без счёта"))]
-        used = [(k, t) for k, t in kinds if k in BILL_CATEGORIES or any(cat == k for (_, cat) in cat_v)]   # три категории всегда, остальное — если есть
+        kinds = [(k, t) for k, t in kinds if k not in COST_SECTIONS["uds"]]
+        used = [(k, t) for k, t in kinds if k in COST_SECTIONS["spec"] or any(cat == k for (_, cat) in cat_v)]   # три категории всегда, остальное — если есть
         ccols = [{"key": k, "label": t, "kind": "money", "sum": True} for k, t in used] + [{"key": "sum", "label": "Всего, ₽", "kind": "money", "sum": True}]
         vrows = []
         for v in vehicles:

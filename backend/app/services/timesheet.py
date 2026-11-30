@@ -11,7 +11,10 @@ MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 
 
 def hours_text(h) -> str:
-    return ("%g" % float(h)).replace(".", ",")
+    """Часы для табеля: целые — «8», с минутами — «7:30» (в часе 60 минут)."""
+    from app.services.payroll import hm_text, minutes_of
+    m = minutes_of(h)
+    return str(m // 60) if m % 60 == 0 else hm_text(h)
 
 
 def parse_month(raw: str | None, default: dt.date) -> dt.date:

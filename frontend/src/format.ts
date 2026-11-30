@@ -18,6 +18,13 @@ export const fmtDateTime = (iso?: string | null): string => (iso ? timeFmt().for
 export const fmtNum = (v?: number | null, digits = 1): string =>
   v === null || v === undefined ? "—" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: digits }).format(v);
 
+/** Часы с минутами (в часе 60 минут): 7,5 → «7:30», 8 → «8:00». */
+export const fmtHM = (h?: number | null): string => {
+  if (h === null || h === undefined || Number.isNaN(h)) return "—";
+  const m = Math.round(h * 60);
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+};
+
 /** Деньги: 1 234,50. Валюту рисует сам экран (₽ в заголовке колонки). */
 export const fmtMoney = (v?: number | null): string =>
   v === null || v === undefined ? "—" : new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
