@@ -46,7 +46,7 @@ def jobs_summary(db: Session, p: Principal, legal_entity_id: int | None) -> dict
 
 
 def expenses(db: Session, p: Principal, legal_entity_id: int | None) -> dict | None:
-    """Расходы по месяцам за полгода: топливо, ремонт (счета, в том числе без машины, и обращения без счёта), прочее (штрафы, страховка, аренда, общие расходы, прочие затраты по технике).
+    """month_total и delta_pct — расходы за месяц БЕЗ топлива (у топлива на главной своё окошко). months — по месяцам за полгода: топливо, ремонт (счета, в том числе без машины, и обращения без счёта), прочее (штрафы, страховка, аренда, общие расходы, прочие затраты по технике).
     Те же суммы, что в разделе «Расходы». Только тем, у кого есть право на деньги в отчётах."""
     if not (p.can("reports.money") and p.can("vehicles.view")):
         return None
@@ -59,7 +59,8 @@ def expenses(db: Session, p: Principal, legal_entity_id: int | None) -> dict | N
         fuel, repair = round(s["fuel"], 2), round(s["bills"] + s["requests"], 2)
         other = round(s["fines"] + s["rent_in"] + s["misc"] + s["vehicle_finance"] + s["insurance"], 2)
         months.append({"label": rep.MONTHS_SHORT[m], "fuel": fuel, "repair": repair, "other": other, "total": round(fuel + repair + other, 2)})
-    cur, prev = months[-1]["total"], months[-2]["total"]
+    # «Расходы за месяц» — без топлива: у топлива на главной своё окошко
+    cur, prev = round(months[-1]["total"] - months[-1]["fuel"], 2), round(months[-2]["total"] - months[-2]["fuel"], 2)
     return {"months": months, "month_total": cur, "prev_total": prev,
             "delta_pct": round((cur - prev) / prev * 100) if prev > 0 else None}
 

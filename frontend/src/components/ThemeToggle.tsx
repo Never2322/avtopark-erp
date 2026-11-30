@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Cloud, Flame, Gem, Moon, Sparkles, Sun, Sunset } from "lucide-react";
+import { Check, Cloud, Droplet, Flame, Gem, Leaf, Moon, Sparkles, Sun, Sunset, Wheat } from "lucide-react";
 import { THEMES, useTheme, type Theme } from "../theme";
 
-const ICON = { dark: Moon, light: Sun, sky: Cloud, crimson: Flame, emerald: Gem, violet: Sparkles, amber: Sunset } as const;
+const ICON = { dark: Moon, light: Sun, sky: Cloud, mint: Leaf, sand: Wheat, azure: Droplet, crimson: Flame, emerald: Gem, violet: Sparkles, amber: Sunset } as const;
 
 /** Выбор темы оформления: чёрная, светлая, багровая, изумрудная, неоновая или янтарная. */
 export function ThemeToggle() {

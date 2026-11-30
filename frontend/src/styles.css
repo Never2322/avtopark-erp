@@ -2260,7 +2260,8 @@ html[data-theme="light"] .chat-msg.mine .chat-bubble { box-shadow: 0 4px 12px rg
 @keyframes rd-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }
 @media (prefers-reduced-motion: reduce) { .rd-truck, .rd-dash, .rd-wheel, .rd-win.blink { animation: none; } .rd-truck { transform: translateX(200px); } }
 @media (max-width: 1200px) { .cost-grid.cols-4 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cost-grid.cols-4 .cost-deco { grid-column: 1 / -1 !important; } }
-@media (max-width: 1100px) { .cost-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cost-grid .cost-deco { grid-column: 1 / -1 !important; } }
+/* средние экраны: окошки в две колонки, чтобы суммы не обрезались; 7 окошек + украшение ровно заполняют 4 ряда */
+@media (max-width: 1360px) { .cost-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cost-grid.cols-3 .cost-deco { grid-column: auto !important; } }
 @media (max-width: 560px) { .cost-grid.cols-3, .cost-grid.cols-4 { grid-template-columns: minmax(0, 1fr); } }
 
 /* =====================================================================================================================
@@ -2284,3 +2285,92 @@ html[data-theme="light"][data-tint="sky"] .login-bg::after { background: linear-
 html[data-theme="light"] .rd-wheel circle { fill: #fff; }
 html[data-theme="light"] .rd-house { fill: color-mix(in srgb, rgb(var(--glow)) 14%, #fff); }
 .theme-dot-sky { background: #e3f1fd; color: #2f80c8; }
+
+/* =====================================================================================================================
+   Главная: новогодняя ёлка на свободном месте последнего ряда карточек (с 15 ноября по 15 января)
+   ===================================================================================================================== */
+.ny-tile { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 22px; min-height: 230px; padding: 16px 24px;
+  background-image: radial-gradient(60% 80% at 30% 100%, rgba(var(--glow), 0.16), transparent 70%), radial-gradient(50% 60% at 90% 0%, rgba(var(--glow-2), 0.12), transparent 70%); }
+.ny-tree { width: 190px; height: 190px; flex: none; position: relative; z-index: 1; overflow: visible; }
+.ny-ground { fill: rgba(255, 255, 255, 0.12); }
+html[data-theme="light"] .ny-ground { fill: rgba(40, 80, 120, 0.1); }
+.ny-trunk { fill: #7a4a26; }
+.ny-layer { filter: drop-shadow(0 0 6px rgba(47, 211, 138, 0.35)); }
+.ny-tinsel { fill: none; stroke: #ffd76a; stroke-width: 2; stroke-dasharray: 3 4; opacity: 0.85; }
+.ny-light { animation: ny-twinkle 1.6s ease-in-out infinite alternate; }
+.ny-light.c0 { fill: #ff4d6d; filter: drop-shadow(0 0 4px #ff4d6d); }
+.ny-light.c1 { fill: #ffd23f; filter: drop-shadow(0 0 4px #ffd23f); }
+.ny-light.c2 { fill: #4cc9ff; filter: drop-shadow(0 0 4px #4cc9ff); }
+.ny-light.c3 { fill: #c77dff; filter: drop-shadow(0 0 4px #c77dff); }
+.ny-star polygon { fill: #ffd23f; filter: drop-shadow(0 0 6px #ffd23f) drop-shadow(0 0 14px rgba(255, 210, 63, 0.6)); }
+.ny-star { animation: ny-star 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.ny-gift.a { fill: #ff4d6d; } .ny-gift.b { fill: #4cc9ff; }
+.ny-ribbon { stroke: #ffd76a; stroke-width: 2; fill: none; }
+.ny-text { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.ny-kicker { font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+.ny-count { font-size: 56px; line-height: 1; font-weight: 800; color: var(--text); text-shadow: 0 0 18px rgba(var(--glow), 0.7); font-variant-numeric: tabular-nums; }
+.ny-sub { font-size: 13px; color: var(--text-2); }
+.ny-snow { position: absolute; inset: 0; pointer-events: none; }
+.ny-snow i { position: absolute; top: -8px; border-radius: 50%; background: #fff; opacity: 0.8; box-shadow: 0 0 4px rgba(255, 255, 255, 0.8); animation: ny-fall linear infinite; }
+html[data-theme="light"] .ny-snow i { background: #b9d6f2; box-shadow: none; }
+@keyframes ny-fall { from { transform: translateY(-10px); } to { transform: translateY(260px) translateX(18px); } }
+@keyframes ny-twinkle { from { opacity: 0.35; } to { opacity: 1; } }
+@keyframes ny-star { 0%, 100% { transform: translate(100px, 36px) scale(1) rotate(0deg); } 50% { transform: translate(100px, 36px) scale(1.15) rotate(10deg); } }
+@media (prefers-reduced-motion: reduce) { .ny-light, .ny-star, .ny-snow i { animation: none; } .ny-snow { display: none; } }
+@media (max-width: 560px) { .ny-tile { flex-direction: column; gap: 8px; } .ny-tree { width: 150px; height: 150px; } .ny-text { align-items: center; } }
+
+/* =====================================================================================================================
+   Ещё три темы.
+   «Голубая» — тёмная, с одним голубым акцентом (без красных линий).
+   «Мятная» и «Песочная» — светлые и приглушённые; как и «Нежно-голубая», работают поверх светлой (data-theme="light" + data-tint).
+   ===================================================================================================================== */
+html[data-theme="azure"] {
+  --bg: #03101b; --sidebar: #041422; --card: #071b2c; --hover: #0c2a42; --border: #123650; --border-strong: #1f5a82;
+  --border-soft: rgba(18, 54, 80, 0.6); --text: #e8f6ff; --text-2: #8fb3cc; --mint: #38bdf8; --mint-hover: #5ccbfa; --mint-ink: #04202f;
+  --info: #38bdf8; --violet: #7dd3fc; --surface: #05172a; --field: #041322; --placeholder: #5c7f99; --faint: #3c5a72; --off-ink: #7c9cb4;
+  --topbar-bg: rgba(3, 16, 27, 0.82); --overlay: rgba(0, 6, 12, 0.72); --scrim: rgba(0, 6, 12, 0.6);
+  --shimmer-a: #082034; --shimmer-b: #0e3049; --well: #041320; --glow: 56, 189, 248; --glow-2: 56, 189, 248;
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.55); color-scheme: dark;
+}
+html[data-theme="azure"] .nav-link.active, html[data-theme="azure"] .nav-group.flat .nav-link.active, html[data-theme="azure"] .nav-link.active svg { color: #04202f; }
+html[data-theme="azure"] .btn.primary { color: #04202f; background: linear-gradient(135deg, var(--mint-hover), var(--mint)); }
+html[data-theme="azure"] .chat-msg.mine .chat-bubble { color: #04202f; background: linear-gradient(135deg, var(--mint-hover), var(--mint)); }
+html[data-theme="azure"] .crew-tile.tone-mint, html[data-theme="azure"] .crew-tile:not([class*="tone-"]), html[data-theme="azure"] .vc-cat:not([class*="tone-"]), html[data-theme="azure"] .vc-cat.tone-mint { --tone: var(--glow); }
+html[data-theme="azure"] .login-wrap {
+  --lg-c1: #38bdf8; --lg-c2: #7dd3fc; --lg-c1-rgb: 56, 189, 248; --lg-c2-rgb: 125, 211, 252;
+  --lg-card: linear-gradient(160deg, rgba(8, 28, 46, 0.985), rgba(3, 14, 24, 0.99));
+  --lg-text: #e8f6ff; --lg-muted: #a3c3d9; --lg-label: #d9efff; --lg-ico: #bcdcf0;
+  --lg-input: rgba(8, 28, 46, 0.85); --lg-input-border: rgba(56, 189, 248, 0.38); --lg-ph: #6f93ad;
+  --lg-badge: linear-gradient(160deg, #0b2a44, #04131f); --lg-page: #03101b;
+}
+html[data-theme="azure"] .login-bg { filter: grayscale(1) sepia(1) hue-rotate(165deg) saturate(2.4) brightness(0.85); }
+html[data-theme="azure"] .login-bg::after { opacity: 1; background: radial-gradient(70% 60% at 50% 40%, transparent, rgba(0, 8, 16, 0.4)); }
+
+html[data-theme="light"][data-tint="mint"] {
+  --bg: #eef6f3; --sidebar: #f6fbf9; --card: #fcfefd; --hover: #e1f0ea; --border: #d3e7df; --border-strong: #a9cfc0;
+  --border-soft: rgba(211, 231, 223, 0.7); --text: #14302a; --text-2: #557269; --mint: #2c8a6e; --mint-hover: #23765d; --mint-ink: #ffffff;
+  --info: #2f7fa6; --violet: #6b7fc4; --surface: #f0f8f5; --field: #f5fbf8; --placeholder: #86a59b; --faint: #a6c0b7; --off-ink: #5e7c73;
+  --topbar-bg: rgba(246, 251, 249, 0.84); --overlay: rgba(20, 60, 50, 0.35); --scrim: rgba(20, 60, 50, 0.3);
+  --shimmer-a: #e3f1eb; --shimmer-b: #f4faf7; --well: #e5f2ec; --glow: 64, 170, 135; --glow-2: 120, 200, 175;
+  --shadow: 0 14px 36px rgba(40, 110, 90, 0.12);
+}
+html[data-theme="light"][data-tint="sand"] {
+  --bg: #f6f2ea; --sidebar: #fbf8f2; --card: #fffdf9; --hover: #efe7da; --border: #e6dccb; --border-strong: #cdbb9e;
+  --border-soft: rgba(230, 220, 203, 0.7); --text: #2e261c; --text-2: #75674f; --mint: #9a6a2f; --mint-hover: #845a27; --mint-ink: #ffffff;
+  --info: #3f7aa8; --violet: #8a6fb8; --surface: #f8f3ea; --field: #fbf7f0; --placeholder: #a8977c; --faint: #c4b69d; --off-ink: #7d6e56;
+  --topbar-bg: rgba(251, 248, 242, 0.85); --overlay: rgba(60, 45, 25, 0.35); --scrim: rgba(60, 45, 25, 0.3);
+  --shimmer-a: #f0e8db; --shimmer-b: #faf6ef; --well: #f1e9dc; --glow: 190, 140, 70; --glow-2: 215, 170, 110;
+  --shadow: 0 14px 36px rgba(110, 80, 40, 0.12);
+}
+html[data-theme="light"][data-tint="mint"] .login-wrap { --lg-c1: #2c8a6e; --lg-c2: #78c8af; --lg-c1-rgb: 44, 138, 110; --lg-c2-rgb: 120, 200, 175;
+  --lg-card: linear-gradient(160deg, #ffffff, #eef8f4); --lg-page: #eef6f3; }
+html[data-theme="light"][data-tint="sand"] .login-wrap { --lg-c1: #9a6a2f; --lg-c2: #d7aa6e; --lg-c1-rgb: 154, 106, 47; --lg-c2-rgb: 215, 170, 110;
+  --lg-card: linear-gradient(160deg, #fffdf9, #f7f0e4); --lg-page: #f6f2ea; }
+html[data-theme="light"][data-tint="mint"] .login-bg { filter: brightness(1.4) saturate(0.55) contrast(0.8) hue-rotate(-50deg); }
+html[data-theme="light"][data-tint="sand"] .login-bg { filter: brightness(1.4) grayscale(0.6) sepia(0.35) contrast(0.8); }
+html[data-theme="light"][data-tint="mint"] .login-bg::after { background: linear-gradient(180deg, rgba(238, 246, 243, 0.5), rgba(238, 246, 243, 0.72) 60%, rgba(238, 246, 243, 0.84)); }
+html[data-theme="light"][data-tint="sand"] .login-bg::after { background: linear-gradient(180deg, rgba(246, 242, 234, 0.5), rgba(246, 242, 234, 0.72) 60%, rgba(246, 242, 234, 0.84)); }
+
+.theme-dot-azure { background: #071b2c; color: #38bdf8; }
+.theme-dot-mint { background: #e4f2ec; color: #2c8a6e; }
+.theme-dot-sand { background: #f1e8d8; color: #9a6a2f; }

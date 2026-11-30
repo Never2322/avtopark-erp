@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDown, ArrowUp, BellRing, CalendarCheck, CalendarClock, CheckCircle2, ClipboardCheck, ClipboardList, Cog, Droplets, Fuel, Gavel, Hammer, History, Package, PackageSearch, PieChart, Plus, Recycle, Scissors, ShieldCheck, ShoppingBag, Truck, Wallet, Wrench } from "lucide-react";
@@ -40,6 +40,72 @@ const COST_LOOK: Record<string, { icon: LucideIcon; tone: "mint" | "success" | "
 function Delta({ pct }: { pct: number | null }) {
   if (pct === null) return <>в прошлом месяце не было</>;
   return <span className={pct > 0 ? "bad" : "good"}>{pct > 0 ? <ArrowUp size={13} aria-hidden /> : <ArrowDown size={13} aria-hidden />} {pct > 0 ? "+" : ""}{pct}% к прошлому месяцу</span>;
+}
+
+/** Сколько колонок в сетке и сколько клеток свободно в её последнем ряду: украшение растягивается ровно на них. */
+function useRestOfRow(ref: React.RefObject<HTMLElement | null>) {
+  const [span, setSpan] = useState(1);
+  useLayoutEffect(() => {
+    const el = ref.current, grid = el?.parentElement;
+    if (!el || !grid) return;
+    const measure = () => {
+      const css = getComputedStyle(grid);
+      const tracks = css.gridTemplateColumns.split(" ").filter(Boolean);
+      const cols = tracks.length || 1;
+      const colW = parseFloat(tracks[0]) || 1, gap = parseFloat(css.columnGap) || 0;
+      // раскладываем карточки по рядам так же, как сетка: широкая карточка («Быстрые действия») занимает несколько клеток
+      let pos = 0;
+      for (const c of Array.from(grid.children)) {
+        if (c === el) continue;
+        const cells = Math.min(cols, Math.max(1, Math.round(((c as HTMLElement).offsetWidth + gap) / (colW + gap))));
+        if (pos + cells > cols) pos = 0;
+        pos = (pos + cells) % cols;
+      }
+      setSpan(pos ? cols - pos : cols);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(grid);
+    return () => ro.disconnect();
+  }, [ref]);
+  return span;
+}
+
+/** Новогодняя ёлка с гирляндой, звездой и снегом и отсчётом до Нового года (с 15 ноября по 15 января). */
+function NewYearTile({ today }: { today: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const span = useRestOfRow(ref);
+  const d = new Date(`${today}T12:00:00Z`);
+  const year = d.getUTCMonth() === 0 ? d.getUTCFullYear() : d.getUTCFullYear() + 1;
+  const left = Math.round((Date.UTC(year, 0, 1) - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())) / 86_400_000);
+  // гирлянда: огоньки по ярусам ёлки
+  const lights: [number, number][] = [[100, 58], [88, 74], [112, 76], [78, 96], [100, 100], [124, 98], [70, 120], [92, 124], [114, 124], [134, 120],
+    [62, 146], [84, 150], [108, 152], [132, 148], [148, 142]];
+  const flakes = Array.from({ length: 22 }, (_, i) => ({ x: (i * 37) % 100, d: 6 + (i % 5) * 1.7, delay: -((i * 1.3) % 9), r: 1 + (i % 3) * 0.6 }));
+  return (
+    <div ref={ref} className="card ny-tile" style={{ gridColumn: `span ${span}` }}>
+      <div className="ny-snow" aria-hidden>{flakes.map((f, i) => <i key={i} style={{ left: `${f.x}%`, width: f.r * 2, height: f.r * 2, animationDuration: `${f.d}s`, animationDelay: `${f.delay}s` }} />)}</div>
+      <svg viewBox="0 0 200 200" className="ny-tree" aria-hidden>
+        <defs>
+          <linearGradient id="ny-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2fd38a" /><stop offset="1" stopColor="#0d6b46" /></linearGradient>
+        </defs>
+        <ellipse cx="100" cy="186" rx="62" ry="7" className="ny-ground" />
+        <rect x="92" y="164" width="16" height="20" rx="2" className="ny-trunk" />
+        <polygon points="100,40 136,96 64,96" fill="url(#ny-g)" className="ny-layer" />
+        <polygon points="100,62 148,128 52,128" fill="url(#ny-g)" className="ny-layer" />
+        <polygon points="100,90 162,168 38,168" fill="url(#ny-g)" className="ny-layer" />
+        <path d="M74,92 Q100,106 128,90 M62,122 Q100,140 140,120 M50,160 Q100,178 154,156" className="ny-tinsel" />
+        {lights.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3.4" className={`ny-light c${i % 4}`} style={{ animationDelay: `${(i % 5) * 0.35}s` }} />)}
+        <g className="ny-star" transform="translate(100 36)"><polygon points="0,-14 4,-4 14,-4 6,3 9,13 0,7 -9,13 -6,3 -14,-4 -4,-4" /></g>
+        <rect x="56" y="170" width="20" height="14" rx="2" className="ny-gift a" /><rect x="124" y="172" width="18" height="12" rx="2" className="ny-gift b" />
+        <path d="M66,170 v14 M56,177 h20 M133,172 v12 M124,178 h18" className="ny-ribbon" />
+      </svg>
+      <div className="ny-text">
+        {left > 0 ? <><span className="ny-kicker">До Нового года</span><strong className="ny-count">{left}</strong><span className="ny-sub">{plural(left, "день", "дня", "дней")} · встречаем {year}-й</span></>
+          : <><span className="ny-kicker">С Новым годом!</span><strong className="ny-count">{year}</strong><span className="ny-sub">пусть техника не ломается</span></>}
+      </div>
+    </div>
+  );
 }
 
 /** Украшение на свободное место: ночной город и неоновый мусоровоз, который едет по дороге. */
@@ -115,6 +181,9 @@ const STATUS_COLOR: Record<string, string> = {
 
 const rub = (v: number) => `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(v))}\u00a0₽`;
 const money = (v: number) => (v >= 1_000_000 ? `${fmtNum(v / 1_000_000, 1)}\u00a0млн\u00a0₽` : rub(v));
+
+/** Ёлка стоит с 15 ноября по 15 января. */
+const isNewYearSeason = (iso: string) => { const m = Number(iso.slice(5, 7)), day = Number(iso.slice(8, 10)); return (m === 11 && day >= 15) || m === 12 || (m === 1 && day <= 15); };
 
 function greeting(hour: number): string {
   return hour < 5 ? "Доброй ночи" : hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
@@ -279,7 +348,7 @@ export function Dashboard() {
                     : "все полисы действуют"} />
               )}
               {exp && (
-                <Stat to="/expenses" icon={Wallet} tone="info" value={exp.month_total >= 1_000_000 ? `${fmtNum(exp.month_total / 1_000_000, 1)}\u00a0млн\u00a0₽` : rub(exp.month_total)} label="Расходы за месяц"
+                <Stat to="/expenses" icon={Wallet} tone="info" value={exp.month_total >= 1_000_000 ? `${fmtNum(exp.month_total / 1_000_000, 1)}\u00a0млн\u00a0₽` : rub(exp.month_total)} label="Расходы за месяц без топлива"
                   foot={exp.delta_pct === null ? "в прошлом месяце не было" : (
                     <Delta pct={exp.delta_pct} />
                   )} />
@@ -405,6 +474,7 @@ export function Dashboard() {
                   </div>
                 </Card>
               )}
+              {isNewYearSeason(d.date) && <NewYearTile today={d.date} />}
             </div>
 
             <div className="dash-3">

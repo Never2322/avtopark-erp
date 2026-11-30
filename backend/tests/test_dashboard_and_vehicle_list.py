@@ -11,6 +11,7 @@ from tests.test_dossier import add_vehicle_doc
 from tests.test_registry import fine
 from tests.test_trade import customer, order
 from app.common import org_today
+from tests.test_expenses_overview import PREV, bill
 
 TODAY = org_today()
 
@@ -50,8 +51,13 @@ def test_dashboard_expenses_by_month(world, make_client):
     assert e["months"][-1]["fuel"] == 1500.5 and e["months"][-1]["total"] == 1500.5
     assert e["months"][-2]["fuel"] == 2000
     assert sum(m["total"] for m in e["months"]) == 3500.5
-    assert e["month_total"] == 1500.5 and e["prev_total"] == 2000 and e["delta_pct"] == -25
+    assert e["month_total"] == 0 and e["prev_total"] == 0                       # топливо в «Расходах за месяц» не считается
     assert all(m["repair"] == 0 and m["other"] == 0 for m in e["months"])
+    d = make_client("dir_a")
+    bill(d, "Р-1", "700")
+    bill(d, "Р-0", "1400", day=PREV)
+    e = d.get("/dashboard").json()["expenses"]
+    assert e["month_total"] == 700 and e["prev_total"] == 1400 and e["delta_pct"] == -50
 
 
 def test_dashboard_expenses_need_money_right(world, make_client):
@@ -62,8 +68,8 @@ def test_dashboard_expenses_need_money_right(world, make_client):
 
 
 def test_dashboard_expenses_by_legal_entity(world, make_client):
-    fill(world.A, world.va1, month_start(0), "1000")
-    fill(world.B, world.vb1, month_start(0), "7000")
+    bill(make_client("dir_a"), "А-1", "1000")
+    bill(make_client("dir_b"), "Б-1", "7000")
     assert make_client("dir_a").get("/dashboard").json()["expenses"]["month_total"] == 1000
     assert make_client("dir_b").get("/dashboard").json()["expenses"]["month_total"] == 7000
     admin = make_client("admin")
@@ -72,9 +78,9 @@ def test_dashboard_expenses_by_legal_entity(world, make_client):
 
 
 def test_dashboard_expenses_without_previous_month(world, make_client):
-    fill(world.A, world.va1, month_start(0), "300")
+    bill(make_client("dir_a"), "Р-1", "300")
     e = make_client("dir_a").get("/dashboard").json()["expenses"]
-    assert e["prev_total"] == 0 and e["delta_pct"] is None
+    assert e["month_total"] == 300 and e["prev_total"] == 0 and e["delta_pct"] is None
 
 
 # ---------------------------------------------------------------- ближайшее ТО
