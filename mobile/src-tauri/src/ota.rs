@@ -154,6 +154,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
 
 /// Распаковывает `.tar.gz` в папку. Путь каждого файла проверяется: никаких `..`, абсолютных путей и ссылок.
 pub fn unpack_tar_gz(data: &[u8], dest: &Path) -> Result<(), OtaError> {
+    fs::create_dir_all(dest)?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(data));
     for entry in archive.entries()? {
         let mut entry = entry?;
@@ -161,8 +162,13 @@ pub fn unpack_tar_gz(data: &[u8], dest: &Path) -> Result<(), OtaError> {
         if !path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
             return Err(OtaError::UnsafePath(path.display().to_string()));
         }
+        // «./assets/app.js» → «assets/app.js»: на Linux (и на Android) путь вида «папка/.» не создаётся, если папки ещё нет
+        let rel: PathBuf = path.components().filter(|c| matches!(c, Component::Normal(_))).collect();
+        if rel.as_os_str().is_empty() {
+            continue;                                              // сама папка архива «./» — уже есть
+        }
         let kind = entry.header().entry_type();
-        let target = dest.join(&path);
+        let target = dest.join(&rel);
         if kind.is_dir() {
             fs::create_dir_all(&target)?;
         } else if kind.is_file() {
