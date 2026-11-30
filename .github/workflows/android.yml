@@ -73,7 +73,8 @@ jobs:
         working-directory: mobile/src-tauri
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev > /dev/null
+          # системные библиотеки Tauri для Linux (список из документации Tauri 2): без них тесты не соберутся
+          sudo apt-get install -y -qq build-essential file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev             libayatana-appindicator3-dev librsvg2-dev > /dev/null
           cargo test --lib
 
       - name: Проект Android
