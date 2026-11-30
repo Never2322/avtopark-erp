@@ -5,8 +5,11 @@
 участник может добавить людей или выйти. Новые сообщения страница забирает сама раз в несколько секунд.
 Читать и писать может только участник чата; чужой чат для остальных как будто не существует (404).
 Свои сообщения автор может удалить: текст стирается, остаётся отметка «Сообщение удалено».
+К сообщению можно приложить до 10 файлов: фото показываются прямо в переписке, документы скачиваются. Файл видит только участник чата.
 """
-from fastapi import APIRouter, Depends
+import urllib.parse
+
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -14,7 +17,8 @@ from sqlalchemy.orm import Session
 from app.common import fail, utcnow
 from app.db import get_db
 from app.deps import Principal, current
-from app.models import Chat, ChatMember, ChatMessage, Employee, User
+from app.models import Chat, ChatAttachment, ChatMember, ChatMessage, Employee, StoredFile, User
+from app.services import files as filesvc
 from app.services.people import user_names
 
 router = APIRouter(prefix="/chats", tags=["Чаты"])
@@ -78,10 +82,27 @@ def title_of(chat: Chat, members: list[int], me: int, names: dict[int, str]) -> 
     return names.get(other, "Пользователь удалён") if other else "Только вы"
 
 
-def message_out(m: ChatMessage, me: int, names: dict[int, str]) -> dict:
+def files_of(db: Session, message_ids) -> dict[int, list[dict]]:
+    """Вложения сообщений: имя, размер, тип, картинка ли (у картинки есть превью)."""
+    out: dict[int, list[dict]] = {}
+    ids = [i for i in message_ids if i]
+    if not ids:
+        return out
+    rows = db.execute(select(ChatAttachment.message_id, StoredFile.id, StoredFile.original_name, StoredFile.size_bytes, StoredFile.content_type,
+                             StoredFile.width, StoredFile.height)
+                      .join(StoredFile, StoredFile.id == ChatAttachment.file_id)
+                      .where(ChatAttachment.message_id.in_(ids)).order_by(ChatAttachment.message_id, ChatAttachment.position))
+    for mid, fid, name, size, ctype, w, h in rows:
+        out.setdefault(mid, []).append({"id": fid, "name": name, "size": size, "type": ctype, "image": ctype in filesvc.IMAGE_TYPES,
+                                        "width": w, "height": h})
+    return out
+
+
+def message_out(m: ChatMessage, me: int, names: dict[int, str], files: dict[int, list[dict]] | None = None) -> dict:
     deleted = m.deleted_at is not None
     return {"id": m.id, "author_id": m.author_id, "author": names.get(m.author_id, "") if m.author_id else "Удалённый пользователь",
-            "mine": m.author_id == me, "text": "" if deleted else m.text, "deleted": deleted, "created_at": m.created_at.isoformat()}
+            "mine": m.author_id == me, "text": "" if deleted else m.text, "deleted": deleted, "created_at": m.created_at.isoformat(),
+            "files": [] if deleted else (files or {}).get(m.id, [])}
 
 
 def clean(raw: str, limit: int, what: str, field: str) -> str:
@@ -116,13 +137,14 @@ def my_chats(p: Principal = Depends(current), db: Session = Depends(get_db)):
         top = select(func.max(ChatMessage.id)).where(ChatMessage.chat_id.in_(ids)).group_by(ChatMessage.chat_id)
         last = {m.chat_id: m for m in db.scalars(select(ChatMessage).where(ChatMessage.id.in_(top)))}
     names = user_names(db, {u for us in members.values() for u in us} | {m.author_id for m in last.values()})
+    files = files_of(db, [m.id for m in last.values()])
     unread = unread_by_chat(db, p.id)
     items = []
     for c in chats:
         lm = last.get(c.id)
         items.append({"id": c.id, "is_group": c.is_group, "title": title_of(c, members[c.id], p.id, names),
                       "members": len(members[c.id]), "unread": unread.get(c.id, 0),
-                      "last": message_out(lm, p.id, names) if lm else None,
+                      "last": message_out(lm, p.id, names, files) if lm else None,
                       "updated_at": (c.last_message_at or c.created_at).isoformat()})
     return {"items": items, "unread": sum(unread.values())}
 
@@ -210,7 +232,8 @@ def messages(chat_id: int, after_id: int = 0, before_id: int | None = None, p: P
     # до какого сообщения дочитали остальные участники: у автора по нему ставится «прочитано»
     read = db.scalar(select(func.max(ChatMember.last_read_id)).where(ChatMember.chat_id == chat.id, ChatMember.user_id != p.id,
                                                                      ChatMember.left_at.is_(None))) or 0
-    return {"items": [message_out(m, p.id, names) for m in rows], "has_more": more, "read_upto": int(read)}
+    files = files_of(db, [m.id for m in rows])
+    return {"items": [message_out(m, p.id, names, files) for m in rows], "has_more": more, "read_upto": int(read)}
 
 
 @router.post("/{chat_id}/messages", status_code=201)
@@ -229,6 +252,62 @@ def send(chat_id: int, body: MessageIn, p: Principal = Depends(current), db: Ses
     db.commit()
     db.refresh(m)
     return message_out(m, p.id, user_names(db, {p.id}))
+
+
+@router.post("/{chat_id}/messages/files", status_code=201)
+def send_with_files(chat_id: int, text: str = Form(default=""), files: list[UploadFile] = File(default=[]),
+                    p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Сообщение с файлами (подпись можно не писать)."""
+    chat, me = membership(db, p, chat_id)
+    uploads = [u for u in files if u is not None and (u.filename or u.size)]
+    if not uploads:
+        raise fail(422, "no_file", "Выберите файл", "files")
+    if len(uploads) > filesvc.CHAT_MAX_FILES:
+        raise fail(422, "too_many_files", f"За один раз можно отправить не больше {filesvc.CHAT_MAX_FILES} файлов", "files")
+    caption = (text or "").strip()
+    if len(caption) > MESSAGE_MAX:
+        raise fail(422, "too_long", f"Не длиннее {MESSAGE_MAX} знаков", "text")
+    if not chat.is_group:
+        others = [u for u in members_of(db, [chat.id])[chat.id] if u != p.id]
+        if not active_users(db, set(others)):
+            raise fail(422, "inactive", "Этот пользователь отключён — написать ему нельзя", "text")
+    prepared = [filesvc.prepare_chat(u.filename, u.file.read(filesvc.MAX_FILE_BYTES + 1)) for u in uploads]
+    if sum(len(f.data) for f in prepared) > filesvc.CHAT_MAX_TOTAL:
+        raise fail(422, "files_too_big", f"Все файлы вместе больше {filesvc.CHAT_MAX_TOTAL // (1024 * 1024)} МБ: отправьте их в несколько сообщений", "files")
+    m = ChatMessage(chat_id=chat.id, author_id=p.id, text=caption)
+    db.add(m)
+    db.flush()
+    for i, f in enumerate(prepared):
+        sf = StoredFile(sha256=f.sha256, size_bytes=len(f.data), content_type=f.content_type, original_name=f.name,
+                        width=f.width, height=f.height, data=f.data, thumb=f.thumb, uploaded_by_id=p.id)
+        db.add(sf)
+        db.flush()
+        db.add(ChatAttachment(message_id=m.id, file_id=sf.id, position=i))
+    chat.last_message_at = utcnow()
+    me.last_read_id = m.id
+    db.commit()
+    db.refresh(m)
+    return message_out(m, p.id, user_names(db, {p.id}), files_of(db, [m.id]))
+
+
+@router.get("/{chat_id}/files/{file_id}")
+def get_file(chat_id: int, file_id: int, thumb: bool = False, download: bool = False, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Файл из сообщения. Только участнику чата; файл удалённого сообщения не отдаётся. Документы — только на скачивание."""
+    chat, _ = membership(db, p, chat_id)
+    ok = db.scalar(select(ChatAttachment.id).join(ChatMessage, ChatMessage.id == ChatAttachment.message_id)
+                   .where(ChatAttachment.file_id == file_id, ChatMessage.chat_id == chat.id, ChatMessage.deleted_at.is_(None)))
+    if not ok:
+        raise fail(404, "not_found", "Файл не найден")
+    sf = db.get(StoredFile, file_id)
+    viewable = sf.content_type in filesvc.ALLOWED_TYPES          # фото и PDF проверены по содержимому — их можно открыть в браузере
+    if thumb and sf.thumb:
+        data, ctype = sf.thumb, "image/jpeg"
+    else:
+        data, ctype = sf.data, sf.content_type if viewable else "application/octet-stream"
+    name = urllib.parse.quote(sf.original_name or "file")
+    disposition = ("inline" if viewable and not download else "attachment") + "; filename*=UTF-8''" + name
+    return Response(content=data, media_type=ctype, headers={"Content-Disposition": disposition, "Cache-Control": "private, max-age=86400",
+                                                              "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/{chat_id}/read")

@@ -1,13 +1,33 @@
 // «Чаты»: любой пользователь пишет любому. Слева список чатов, справа переписка. Новые сообщения подтягиваются сами
 // раз в несколько секунд. На телефоне — либо список, либо открытый чат с кнопкой «назад».
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, CheckCheck, LogOut, MessageSquarePlus, MessagesSquare, Search, SendHorizontal, Trash2, UserPlus, Users } from "lucide-react";
-import { api, errorText, get, post } from "../api";
+import { ArrowLeft, Check, CheckCheck, Download, FileText, LogOut, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
+import { api, errorText, get, post, upload } from "../api";
+import { fmtSize } from "../format";
 import { Alert, Button, Empty, Field, Modal, Spinner, useToast } from "../ui";
 
-type Msg = { id: number; author_id: number | null; author: string; mine: boolean; text: string; deleted: boolean; created_at: string };
+type ChatFile = { id: number; name: string; size: number; type: string; image: boolean; width: number | null; height: number | null };
+type Msg = { id: number; author_id: number | null; author: string; mine: boolean; text: string; deleted: boolean; created_at: string; files: ChatFile[] };
+
+const MAX_FILES = 10;
+const MAX_FILE = 10 * 1024 * 1024;
+const MAX_TOTAL = 50 * 1024 * 1024;
+const fileUrl = (chat: number, f: ChatFile, mode: "" | "thumb" | "download" = "") => `/api/chats/${chat}/files/${f.id}${mode ? `?${mode}=1` : ""}`;
+/** Подпись вложений для списка чатов, если текста нет. */
+const filesLabel = (files: ChatFile[]) => (files.every((f) => f.image) ? (files.length > 1 ? `📷 Фото: ${files.length}` : "📷 Фото") : `📎 ${files.length > 1 ? `Файлов: ${files.length}` : files[0].name}`);
+
+// эмодзи по группам: самые нужные в рабочей переписке сверху
+const EMOJI: { title: string; list: string }[] = [
+  { title: "Часто", list: "👍 👌 🙏 ✅ ❌ ⚠️ 🔥 💪 👏 🤝 😀 😂 😉 😊 😍 🤔 😅 😢 😡 🙂" },
+  { title: "Смайлы", list: "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 😎 🤓 🧐 🤨 😐 😑 😶 🙄 😏 😬 😌 😔 😪 😴 😷 🤒 🤕 🤢 🥵 🥶 😵 🤯 🥳 😕 😟 😮 😲 😳 🥺 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 👻 💀 🤖" },
+  { title: "Жесты", list: "👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 👋 🤝 🙏 👏 🙌 💪 ✍️ 🫡 🤷 🤦 🙋 🙅 🙆" },
+  { title: "Работа", list: "🚛 🚚 🚜 🚗 🚙 🚌 🛻 ⛽ 🛞 🔧 🔨 🛠️ ⚙️ 🔩 🧰 🪛 🧯 🚧 🦺 ⛑️ 🗑️ ♻️ 📦 📋 📝 📄 📊 📈 📅 ⏰ ⏱️ 💰 💵 💳 🧾 📞 📱 💻 🖨️ 📷 🔑 🔒" },
+  { title: "Знаки", list: "✅ ☑️ ✔️ ❌ ❗ ❓ ⚠️ ⛔ 🚫 ⭐ 🌟 ✨ 🔥 💯 💡 🔔 📌 📍 🎉 🎊 🎁 🏆 🥇 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ➕ ➖ ➡️ ⬅️ ⬆️ ⬇️ 🔄" },
+  { title: "Погода и еда", list: "☀️ 🌤️ ⛅ ☁️ 🌧️ ⛈️ 🌨️ ❄️ ☃️ 🌬️ 🌫️ 🌈 ☔ 🎄 🎅 ☕ 🍵 🥤 🍔 🍕 🌭 🥪 🍞 🍎 🍰 🍫" },
+];
 type ChatRow = { id: number; is_group: boolean; title: string; members: number; unread: number; last: Msg | null; updated_at: string };
 type Head = { id: number; is_group: boolean; title: string; members: { user_id: number; name: string; me: boolean }[] };
 type Person = { user_id: number; name: string; position: string };
@@ -56,7 +76,7 @@ export function Chats() {
                 <span className="chat-row-top"><strong>{c.title}</strong><span className="chat-when">{shortWhen(c.last?.created_at ?? c.updated_at)}</span></span>
                 <span className="chat-row-bottom">
                   <span className="chat-preview">
-                    {c.last ? <>{c.last.mine ? "Вы: " : c.is_group && c.last.author ? `${c.last.author.split(" ")[0]}: ` : ""}{c.last.deleted ? <i>сообщение удалено</i> : c.last.text}</> : <i>сообщений пока нет</i>}
+                    {c.last ? <>{c.last.mine ? "Вы: " : c.is_group && c.last.author ? `${c.last.author.split(" ")[0]}: ` : ""}{c.last.deleted ? <i>сообщение удалено</i> : c.last.text || (c.last.files?.length ? filesLabel(c.last.files) : "")}</> : <i>сообщений пока нет</i>}
                   </span>
                   {c.unread > 0 && <span className="count" title="Непрочитанные">{c.unread}</span>}
                 </span>
@@ -88,6 +108,18 @@ function ChatView({ id }: { id: number }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [viewing, setViewing] = useState<ChatFile | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {                                    // просмотр фото закрывается клавишей Esc
+    if (!viewing) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setViewing(null); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [viewing]);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const lastRef = useRef(0);
   const ready = useRef(false);
@@ -152,23 +184,55 @@ function ChatView({ id }: { id: number }) {
     } catch (e) { toast.error(errorText(e)); }
   };
 
+  // выбранные файлы: проверяем размер и количество сразу, чтобы не ждать ответа сервера
+  const addFiles = (list: FileList | File[] | null) => {
+    if (!list) return;
+    const incoming = Array.from(list).filter((f) => f.size > 0);
+    const big = incoming.find((f) => f.size > MAX_FILE);
+    if (big) { toast.error(`Файл «${big.name}» больше 10 МБ`); return; }
+    setPicked((cur) => {
+      const next = [...cur, ...incoming].slice(0, MAX_FILES);
+      if (cur.length + incoming.length > MAX_FILES) toast.error(`За один раз можно отправить не больше ${MAX_FILES} файлов`);
+      return next;
+    });
+  };
+
   const send = async () => {
     const t = text.trim();
-    if (!t || sending) return;
+    if ((!t && picked.length === 0) || sending) return;
+    if (picked.reduce((n, f) => n + f.size, 0) > MAX_TOTAL) { toast.error("Все файлы вместе больше 50 МБ: отправьте их в несколько сообщений"); return; }
     setSending(true);
     try {
-      const m = await post<Msg>(`/chats/${id}/messages`, { text: t });
+      let m: Msg;
+      if (picked.length) {
+        const form = new FormData();
+        form.append("text", t);
+        picked.forEach((f) => form.append("files", f, f.name));
+        m = await upload<Msg>(`/chats/${id}/messages/files`, form);
+      } else {
+        m = await post<Msg>(`/chats/${id}/messages`, { text: t });
+      }
       scrollMode.current = { kind: "bottom" };
-      append([m]); setText(""); readSent.current = m.id;
+      append([m]); setText(""); setPicked([]); readSent.current = m.id;
       qc.invalidateQueries({ queryKey: ["chats"] });
     } catch (e) { toast.error(errorText(e)); } finally { setSending(false); }
+  };
+
+  // эмодзи вставляется туда, где стоит курсор
+  const putEmoji = (e: string) => {
+    const el = textRef.current;
+    const start = el?.selectionStart ?? text.length, end = el?.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + e + text.slice(end);
+    if (next.length > 2000) return;
+    setText(next);
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + e.length, start + e.length); });
   };
 
   const remove = async (m: Msg) => {
     if (!window.confirm("Удалить это сообщение? Собеседник увидит отметку «Сообщение удалено».")) return;
     try {
       await api("DELETE", `/chats/${id}/messages/${m.id}`);
-      setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, deleted: true, text: "" } : x)));
+      setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, deleted: true, text: "", files: [] } : x)));
       qc.invalidateQueries({ queryKey: ["chats"] });
     } catch (e) { toast.error(errorText(e)); }
   };
@@ -194,7 +258,11 @@ function ChatView({ id }: { id: number }) {
           <Button size="sm" variant="ghost" icon={LogOut} onClick={leave} title="Выйти из чата">Выйти</Button>
         </>}
       </header>
-      <div className="chat-msgs" ref={box}>
+      <div className={`chat-msgs ${dragging ? "drop" : ""}`} ref={box}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
+        {dragging && <div className="chat-drop-hint"><Paperclip size={22} aria-hidden /> Отпустите, чтобы приложить файлы</div>}
         {loading ? <Spinner /> : err ? <Alert tone="error">{err}</Alert> : <>
           {more && <div className="chat-more"><Button size="sm" variant="ghost" onClick={older}>Показать раньше</Button></div>}
           {msgs.length === 0 && <div className="chat-empty muted">Сообщений пока нет. Напишите первым.</div>}
@@ -208,7 +276,23 @@ function ChatView({ id }: { id: number }) {
                 <div className={`chat-msg ${m.mine ? "mine" : ""} ${sameAuthor ? "cont" : ""}`}>
                   <div className="chat-bubble">
                     {h?.is_group && !m.mine && !sameAuthor && <span className="chat-author">{m.author}</span>}
-                    {m.deleted ? <i className="muted">Сообщение удалено</i> : <span className="chat-text">{m.text}</span>}
+                    {!m.deleted && m.files?.some((f) => f.image) && (
+                      <div className={`chat-photos n${Math.min(m.files.filter((f) => f.image).length, 3)}`}>
+                        {m.files.filter((f) => f.image).map((f) => (
+                          <button type="button" key={f.id} className="chat-photo" onClick={() => setViewing(f)} aria-label={`Открыть фото ${f.name}`}>
+                            <img src={fileUrl(id, f, "thumb")} alt={f.name} loading="lazy" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {!m.deleted && m.files?.filter((f) => !f.image).map((f) => (
+                      <a key={f.id} className="chat-doc" href={fileUrl(id, f, "download")} download={f.name} title="Скачать">
+                        <span className="chat-doc-ico" aria-hidden><FileText size={18} /></span>
+                        <span className="chat-doc-main"><span className="chat-doc-name">{f.name}</span><span className="chat-doc-size">{fmtSize(f.size)}</span></span>
+                        <Download size={16} aria-hidden />
+                      </a>
+                    ))}
+                    {m.deleted ? <i className="muted">Сообщение удалено</i> : m.text && <span className="chat-text">{m.text}</span>}
                     <span className="chat-meta">
                       {time(m.created_at)}
                       {m.mine && !m.deleted && (m.id <= readUpto ? <CheckCheck size={14} aria-label="Прочитано" className="read" /> : <Check size={14} aria-label="Отправлено" />)}
@@ -221,12 +305,41 @@ function ChatView({ id }: { id: number }) {
           })}
         </>}
       </div>
+      {picked.length > 0 && (
+        <div className="chat-picked" aria-label="Файлы к отправке">
+          {picked.map((f, i) => (
+            <span key={i} className="chat-chip">
+              {f.type.startsWith("image/") ? <LocalThumb file={f} /> : <FileText size={15} aria-hidden />}
+              <span className="chat-chip-name">{f.name}</span><span className="muted small">{fmtSize(f.size)}</span>
+              <button type="button" onClick={() => setPicked((p) => p.filter((_, j) => j !== i))} aria-label={`Убрать ${f.name}`}><X size={14} /></button>
+            </span>
+          ))}
+        </div>
+      )}
       <form className="chat-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <textarea className="input" rows={1} placeholder="Сообщение…" title="Enter — отправить, Shift+Enter — новая строка" aria-label="Сообщение" value={text} maxLength={2000}
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+        <button type="button" className="btn ghost icon-btn chat-tool" onClick={() => fileInput.current?.click()} aria-label="Приложить файл или фото" title="Приложить файл или фото (можно перетащить в чат или вставить Ctrl+V)"><Paperclip size={19} /></button>
+        <div className="chat-emoji-wrap">
+          <button type="button" className={`btn ghost icon-btn chat-tool ${emojiOpen ? "on" : ""}`} onClick={() => setEmojiOpen((v) => !v)} aria-label="Эмодзи" aria-expanded={emojiOpen} title="Эмодзи"><Smile size={19} /></button>
+          {emojiOpen && <EmojiPanel onPick={putEmoji} onClose={() => setEmojiOpen(false)} />}
+        </div>
+        <textarea ref={textRef} className="input" rows={1} placeholder={picked.length ? "Подпись (можно не писать)…" : "Сообщение…"} title="Enter — отправить, Shift+Enter — новая строка" aria-label="Сообщение" value={text} maxLength={2000}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => { const fs = Array.from(e.clipboardData.files); if (fs.length) { e.preventDefault(); addFiles(fs); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-        <Button type="submit" variant="primary" icon={SendHorizontal} loading={sending} disabled={!text.trim()} aria-label="Отправить">Отправить</Button>
+        <Button type="submit" variant="primary" icon={SendHorizontal} loading={sending} disabled={!text.trim() && picked.length === 0} aria-label="Отправить">Отправить</Button>
       </form>
+      {viewing && createPortal(
+        <div className="chat-lightbox" role="dialog" aria-label={viewing.name} onClick={() => setViewing(null)}>
+          <img src={fileUrl(id, viewing)} alt={viewing.name} onClick={(e) => e.stopPropagation()} />
+          <div className="chat-lightbox-bar" onClick={(e) => e.stopPropagation()}>
+            <span>{viewing.name}</span>
+            <a className="btn" href={fileUrl(id, viewing, "download")} download={viewing.name}><Download size={16} aria-hidden /> Скачать</a>
+            <Button icon={X} onClick={() => setViewing(null)}>Закрыть</Button>
+          </div>
+        </div>,
+        document.body,
+      )}
       {adding && h && <AddPeople chatId={id} exclude={h.members.map((m) => m.user_id)} onClose={() => setAdding(false)} />}
     </>
   );
@@ -310,4 +423,38 @@ function AddPeople({ chatId, exclude, onClose }: { chatId: number; exclude: numb
         onToggle={(uid) => setPicked((s) => { const n = new Set(s); if (n.has(uid)) n.delete(uid); else n.add(uid); return n; })} />}
     </Modal>
   );
+}
+
+/** Панель эмодзи: группы вкладками, закрывается кликом мимо или Esc. */
+function EmojiPanel({ onPick, onClose }: { onPick: (e: string) => void; onClose: () => void }) {
+  const [tab, setTab] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const out = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node) && !(e.target as HTMLElement).closest(".chat-emoji-wrap")) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("mousedown", out);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc); };
+  }, [onClose]);
+  return (
+    <div className="chat-emoji" ref={ref} role="dialog" aria-label="Эмодзи">
+      <div className="chat-emoji-tabs">
+        {EMOJI.map((g, i) => <button key={g.title} type="button" className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{g.title}</button>)}
+      </div>
+      <div className="chat-emoji-grid">
+        {EMOJI[tab].list.split(" ").filter(Boolean).map((e, i) => <button key={i} type="button" onClick={() => onPick(e)} aria-label={e}>{e}</button>)}
+      </div>
+    </div>
+  );
+}
+
+/** Превью выбранной, но ещё не отправленной картинки. */
+function LocalThumb({ file }: { file: File }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return url ? <img src={url} alt="" /> : null;
 }

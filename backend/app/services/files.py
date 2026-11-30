@@ -100,3 +100,35 @@ def prepare(filename: str | None, data: bytes, *, images_only: bool = False) -> 
         except Exception:                            # повреждённый или поддельный файл
             raise fail(422, "bad_image", f"Файл «{name}» повреждён или это не картинка", "files") from None
     return prepared
+
+
+# ---------------------------------------------------------------- вложения в чате: картинки и обычные документы
+
+# какие документы можно отправить в чат (по расширению); картинки и PDF проверяются по содержимому, как везде
+CHAT_DOC_TYPES = {
+    "pdf": "application/pdf", "doc": "application/msword", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel", "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint", "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "odt": "application/vnd.oasis.opendocument.text", "ods": "application/vnd.oasis.opendocument.spreadsheet",
+    "rtf": "application/rtf", "txt": "text/plain", "csv": "text/csv", "zip": "application/zip", "rar": "application/vnd.rar",
+    "7z": "application/x-7z-compressed", "gif": "image/gif", "heic": "image/heic", "mp4": "video/mp4", "mov": "video/quicktime",
+    "mp3": "audio/mpeg", "ogg": "audio/ogg", "m4a": "audio/mp4", "xml": "application/xml",
+}
+CHAT_MAX_FILES = 10
+CHAT_MAX_TOTAL = 50 * 1024 * 1024         # все файлы одного сообщения вместе (сервер принимает запрос до 60 МБ)
+
+
+def prepare_chat(filename: str | None, data: bytes) -> Prepared:
+    """Файл для чата: фото (JPEG, PNG, WebP) и PDF проверяются по содержимому и получают превью, остальное — документ из списка
+    CHAT_DOC_TYPES по расширению. Документы сайт отдаёт только на скачивание, поэтому открыть их внутри сайта нельзя."""
+    name = clean_name(filename)
+    if not data:
+        raise fail(422, "empty_file", f"Файл «{name}» пустой", "files")
+    if len(data) > MAX_FILE_BYTES:
+        raise fail(422, "file_too_big", f"Файл «{name}» больше {MAX_FILE_BYTES // (1024 * 1024)} МБ: сожмите или уменьшите его", "files")
+    if sniff(data) in ALLOWED_TYPES:
+        return prepare(name, data)
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in CHAT_DOC_TYPES or ext in ("pdf",):
+        raise fail(422, "bad_file_type", f"Файл «{name}» не подходит. Можно фото, PDF, документы Word и Excel, презентации, текст, архивы, видео и аудио", "files")
+    return Prepared(data=data, content_type=CHAT_DOC_TYPES[ext], sha256=hashlib.sha256(data).hexdigest(), name=name)

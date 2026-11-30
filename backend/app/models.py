@@ -444,7 +444,7 @@ class StoredFile(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
-    content_type: Mapped[str] = mapped_column(String(60))
+    content_type: Mapped[str] = mapped_column(String(120))
     original_name: Mapped[str] = mapped_column(String(200), default="")
     width: Mapped[int | None] = mapped_column(Integer)
     height: Mapped[int | None] = mapped_column(Integer)
@@ -1663,3 +1663,12 @@ class ChatMessage(Base):
     created_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
     deleted_at: Mapped[dt.datetime | None] = mapped_column(TS)
     __table_args__ = (Index("ix_chat_messages_chat", "chat_id", "id"),)
+
+
+class ChatAttachment(Base):
+    """Файл или фото в сообщении чата. Сам файл — в stored_files (попадает в резервные копии)."""
+    __tablename__ = "chat_attachments"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True)
+    file_id: Mapped[int] = mapped_column(ForeignKey("stored_files.id"))
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

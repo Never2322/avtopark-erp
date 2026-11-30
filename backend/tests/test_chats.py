@@ -73,3 +73,36 @@ def test_group_chat(world, make_client):
     direct = d.post("/chats/direct", {"user_id": uid("drv1")}).json()["id"]
     assert d.post(f"/chats/{direct}/members", {"user_ids": [uid("mech_a")]}).status_code == 422
     assert d.post(f"/chats/{direct}/leave").status_code == 422
+
+
+def test_files_and_photos_in_chat(world, make_client):
+    from tests.test_dossier import png
+    drv, boss, other = make_client("drv1"), make_client("dir_b"), make_client("drv2")
+    cid = drv.post("/chats/direct", {"user_id": uid("dir_b")}).json()["id"]
+    files = [("files", ("фото.png", png(), "image/png")), ("files", ("акт.docx", b"PK\x03\x04 docx", "application/octet-stream"))]
+    r = drv.call("POST", f"/chats/{cid}/messages/files", data={"text": "Вот акт и фото"}, files=files)
+    assert r.status_code == 201, r.text
+    m = r.json()
+    assert m["text"] == "Вот акт и фото" and [f["image"] for f in m["files"]] == [True, False]
+    photo, doc = m["files"]
+    # без подписи тоже можно
+    assert drv.call("POST", f"/chats/{cid}/messages/files", files=[("files", ("2.png", png((0, 200, 0)), "image/png"))]).status_code == 201
+    # собеседник видит файлы, превью и документ (документ — только скачиванием)
+    got = boss.get(f"/chats/{cid}/messages").json()["items"][0]
+    assert [f["name"] for f in got["files"]] == ["фото.png", "акт.docx"]
+    assert boss.get(f"/chats/{cid}/files/{photo['id']}", params={"thumb": 1}).headers["content-type"] == "image/jpeg"
+    d = boss.get(f"/chats/{cid}/files/{doc['id']}")
+    assert d.status_code == 200 and d.content == b"PK\x03\x04 docx" and d.headers["content-type"] == "application/octet-stream"
+    assert d.headers["content-disposition"].startswith("attachment")
+    # в списке чатов — подпись вложения, если текста нет
+    assert boss.get("/chats").json()["items"][0]["last"]["files"][0]["name"] == "2.png"
+    # чужой не видит
+    assert other.get(f"/chats/{cid}/files/{photo['id']}").status_code == 404
+    # запрещённое и пустое
+    bad = drv.call("POST", f"/chats/{cid}/messages/files", files=[("files", ("вирус.exe", b"MZ....", "application/octet-stream"))])
+    assert bad.status_code == 422
+    assert drv.call("POST", f"/chats/{cid}/messages/files", data={"text": "без файла"}).status_code == 422
+    # удалили сообщение — файлы больше не отдаются
+    assert drv.call("DELETE", f"/chats/{cid}/messages/{m['id']}").status_code == 200
+    assert boss.get(f"/chats/{cid}/files/{photo['id']}").status_code == 404
+    assert boss.get(f"/chats/{cid}/messages").json()["items"][0]["files"] == []
