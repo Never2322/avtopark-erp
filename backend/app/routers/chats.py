@@ -22,6 +22,7 @@ from app.models import (AppSetting, Chat, ChatAttachment, ChatContact, ChatMembe
                         UserRole)
 from app.permissions import CHAT_LIMITED_ROLES
 from app.services import files as filesvc
+from app.services import webpush
 from app.services.people import user_names as base_names
 
 router = APIRouter(prefix="/chats", tags=["Чаты"])
@@ -115,6 +116,17 @@ def check_send(db: Session, p: Principal, chat: Chat, field: str) -> None:
         raise fail(403, "chat_limited", "Этому человеку написать нельзя", field)
     if not profiles(db, {p.id}).get(p.id, {}).get("phone"):
         raise fail(422, "phone_required", "Укажите свой номер телефона в профиле чата — без него сообщения не отправляются", "phone")
+
+
+def push_message(db: Session, p: Principal, chat: Chat, preview: str) -> None:
+    """Уведомление браузера о новом сообщении всем участникам, кроме автора. Уходит после записи в базу."""
+    members = [u for u in members_of(db, [chat.id])[chat.id] if u != p.id]
+    if not members:
+        return
+    author = user_names(db, {p.id}).get(p.id, "")
+    title = f"{chat.title}" if chat.is_group else author
+    body = f"{author}: {preview}" if chat.is_group else preview
+    webpush.send_later(db, members, title or "Новое сообщение", body, f"/chats/{chat.id}", tag=f"chat-{chat.id}", kind="message")
 
 
 # ---------------------------------------------------------------- общее
@@ -476,6 +488,7 @@ def send(chat_id: int, body: MessageIn, p: Principal = Depends(current), db: Ses
     db.flush()
     chat.last_message_at = utcnow()
     me.last_read_id = m.id
+    push_message(db, p, chat, text)
     db.commit()
     db.refresh(m)
     return message_out(m, p.id, user_names(db, {p.id}))
@@ -509,6 +522,7 @@ def send_with_files(chat_id: int, text: str = Form(default=""), files: list[Uplo
         db.add(ChatAttachment(message_id=m.id, file_id=sf.id, position=i))
     chat.last_message_at = utcnow()
     me.last_read_id = m.id
+    push_message(db, p, chat, caption or ("📷 Фото" if all(f.is_image for f in prepared) else f"📎 {prepared[0].name}" if len(prepared) == 1 else f"📎 Файлов: {len(prepared)}"))
     db.commit()
     db.refresh(m)
     return message_out(m, p.id, user_names(db, {p.id}), files_of(db, [m.id]))
@@ -531,6 +545,7 @@ def send_voice(chat_id: int, voice: UploadFile = File(...), duration_ms: int = F
     db.add(ChatAttachment(message_id=m.id, file_id=sf.id, position=0, kind="voice", duration_ms=dur or None))
     chat.last_message_at = utcnow()
     me.last_read_id = m.id
+    push_message(db, p, chat, f"🎤 Голосовое {dur // 60000}:{dur // 1000 % 60:02d}")
     db.commit()
     db.refresh(m)
     return message_out(m, p.id, user_names(db, {p.id}), files_of(db, [m.id]))

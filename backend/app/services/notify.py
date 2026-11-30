@@ -93,6 +93,11 @@ def push(db: Session, user_ids, kind: str, title: str, text_: str = "", url: str
                 channels.enqueue(db, created, short(title, 160), short(text_, 500), url[:200])
         except Exception:                                   # noqa: BLE001
             log.exception("Не удалось поставить в очередь отправку «%s» в Telegram и почту", title)
+        try:
+            from app.services import webpush
+            webpush.send_later(db, created, short(title, 120), short(text_, 240), url[:200] or "/notifications", tag=f"n-{kind}", kind="notice")
+        except Exception:                                   # noqa: BLE001
+            log.exception("Не удалось поставить уведомление браузера «%s»", title)
     return made
 
 

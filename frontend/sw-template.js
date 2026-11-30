@@ -89,3 +89,37 @@ self.addEventListener("fetch", function (e) {
     });
   }));
 });
+
+/* Уведомления браузера: приходят с сервера, даже когда сайт закрыт. Если сайт сейчас открыт и на виду, всплывашку не показываем:
+   там и так звенит и видно. Нажатие на уведомление открывает нужную страницу (или переключает на уже открытую вкладку). */
+self.addEventListener("push", function (e) {
+  var m = {};
+  try { m = e.data ? e.data.json() : {}; } catch (err) { m = { title: "Контур", body: e.data ? e.data.text() : "" }; }
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+    var seen = list.some(function (c) { return c.visibilityState === "visible" && c.focused; });
+    if (seen && m.kind !== "test") { return; }
+    return self.registration.showNotification(m.title || "Контур", {
+      body: m.body || "",
+      tag: m.tag || undefined,
+      renotify: !!m.tag,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: m.url || "/" },
+      vibrate: [120, 60, 120]
+    });
+  }));
+});
+
+self.addEventListener("notificationclick", function (e) {
+  e.notification.close();
+  var url = (e.notification.data && e.notification.data.url) || "/";
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (new URL(c.url).origin === location.origin && "focus" in c) {
+        return c.focus().then(function (w) { return w && "navigate" in w ? w.navigate(url) : w; });
+      }
+    }
+    return self.clients.openWindow(url);
+  }));
+});

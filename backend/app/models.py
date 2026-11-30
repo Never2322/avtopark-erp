@@ -1666,6 +1666,19 @@ class ChatMessage(Base):
     __table_args__ = (Index("ix_chat_messages_chat", "chat_id", "id"),)
 
 
+class PushSubscription(Base):
+    """Устройство, на которое приходят уведомления браузера (телефон, компьютер). Адрес выдаёт браузер, ключи — для шифрования."""
+    __tablename__ = "push_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    device: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    created_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
+    last_ok_at: Mapped[dt.datetime | None] = mapped_column(TS)
+
+
 class ChatProfile(Base):
     """Профиль человека в чатах: как его зовут в переписке, телефон (обязателен) и аватар (по желанию)."""
     __tablename__ = "chat_profiles"

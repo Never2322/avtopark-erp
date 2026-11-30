@@ -15,7 +15,7 @@ export const KIND_TONE: Record<string, Tone> = { request: "info", reply: "mint",
 
 /** Сколько непрочитанных уведомлений и объявлений. Обновляется раз в минуту и при возврате на вкладку. */
 export function useNotifSummary() {
-  return useQuery({ queryKey: ["notif-summary"], queryFn: () => get<NotifSummary>("/notifications/summary"), refetchInterval: 60_000, staleTime: 20_000 });
+  return useQuery({ queryKey: ["notif-summary"], queryFn: () => get<NotifSummary>("/notifications/summary"), refetchInterval: 30_000, staleTime: 15_000 });
 }
 
 /** Отметить прочитанным и открыть то, о чём уведомление. */

@@ -4,9 +4,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
+import { ArrowLeft, BellRing, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
 import { api, errorText, get, post, upload } from "../api";
 import { fmtSize } from "../format";
+import { playSound } from "../sound";
+import { enablePush, pushState } from "../push";
 import { Ava, ProfileModal, useMyProfile } from "../components/ProfileEditor";
 import { Alert, Button, Empty, Field, Modal, Spinner, useToast } from "../ui";
 
@@ -55,6 +57,9 @@ export function Chats() {
   const chatId = id ? Number(id) : null;
   const [dialog, setDialog] = useState<"direct" | "group" | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const toast = useToast();
+  const [pushOff, setPushOff] = useState(false);
+  useEffect(() => { pushState().then((st) => setPushOff(st === "off")).catch(() => undefined); }, []);
   const [profileVer, setProfileVer] = useState(0);
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["chats"], queryFn: () => get<{ items: ChatRow[] }>("/chats"), refetchInterval: 10_000 });
@@ -77,6 +82,10 @@ export function Chats() {
           </div>
         </div>
         {needPhone && <button type="button" className="chat-need-phone" onClick={() => setEditProfile(true)}><Phone size={15} aria-hidden /> Укажите свой номер телефона — без него сообщения не отправляются</button>}
+        {pushOff && <button type="button" className="chat-push-hint" onClick={async () => {
+          const err = await enablePush().catch((e) => errorText(e));
+          if (err) toast.error(err); else { toast.success("Уведомления включены: сообщения придут, даже когда сайт закрыт"); setPushOff(false); }
+        }}><BellRing size={15} aria-hidden /> Включить уведомления на это устройство</button>}
         {me.data?.limited && <p className="muted small chat-limited-note"><Lock size={13} aria-hidden /> Вы пишете только тем, кого выбрал администратор</p>}
         <label className="chat-search"><Search size={15} aria-hidden /><input className="input" placeholder="Найти чат" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <div className="chat-rows">
@@ -174,7 +183,11 @@ function ChatView({ id }: { id: number }) {
       try {
         const r = await get<{ items: Msg[]; read_upto: number }>(`/chats/${id}/messages`, { after_id: lastRef.current });
         if (!alive) return;
-        if (r.items.length) { if (nearBottom()) scrollMode.current = { kind: "bottom" }; append(r.items); }
+        if (r.items.length) {
+          if (nearBottom()) scrollMode.current = { kind: "bottom" };
+          append(r.items);
+          if (r.items.some((x) => !x.mine)) playSound("message");          // собеседник написал в открытый чат
+        }
         setReadUpto(r.read_upto);
       } catch { /* сеть пропала — попробуем в следующий раз */ }
     }, POLL_MS);

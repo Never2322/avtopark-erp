@@ -4,13 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BellRing, Building2, Camera, CalendarCheck, CalendarClock, CalendarDays, ChevronDown, ChevronRight, ClipboardList, DatabaseBackup, Gauge, LayoutDashboard, LogOut, Menu, PencilLine, ScrollText, Search, ShieldCheck,
   Truck, User as UserIcon, UserCheck, UserCog, Users, UsersRound, Wrench, FolderOpen, NotebookPen, ShoppingCart, ReceiptText, Receipt, Megaphone, Newspaper, Boxes, ArrowLeftRight, BarChart3, FileUp, Hourglass, ListOrdered, MapPin, Recycle, Signpost, CalendarRange, Send, Settings, Wallet, Weight, X, type LucideIcon,
-  PiggyBank, Fuel, Shovel, MessagesSquare,
+  PiggyBank, Fuel, Shovel, MessagesSquare, Volume2, VolumeX,
 } from "lucide-react";
 import { ConnectionBar, useOutboxSync } from "./Outbox";
 import { BellMenu, useNotifSummary } from "./Bell";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./Logo";
 import { Ava, useMyProfile } from "./ProfileEditor";
+import { setSound, useChimeOnRise, useSound } from "../sound";
 import { useAuth } from "../auth";
 import { get } from "../api";
 import { applyLayout, MenuEditor, type MenuLayoutRes } from "./MenuEditor";
@@ -266,9 +267,13 @@ export function Shell() {
   const notif = useNotifSummary();
   const myProfile = useMyProfile();
   const myName = myProfile.data?.name || me!.display_name || me!.login;
+  const sound = useSound();
   const news = notif.data?.news_unread ?? 0;
   // непрочитанные сообщения в чатах: проверяются раз в 20 секунд
   const chatUnread = useQuery({ queryKey: ["chats-unread"], queryFn: () => get<{ unread: number }>("/chats/unread"), refetchInterval: 20_000 });
+  // звук: новое сообщение в чатах и новое уведомление в колокольчике
+  useChimeOnRise(chatUnread.data?.unread, "message");
+  useChimeOnRise(notif.data?.unread, "notice");
   const badgeOf = (b?: Item["badge"]) => (b === "pending" ? pending.data?.items.length ?? 0 : b === "reminders" ? due.data?.due ?? 0 : b === "news" ? news : b === "chat" ? chatUnread.data?.unread ?? 0 : 0);
 
   const canSearch = canAny("vehicles.view", "vehicles.view_own");
@@ -425,6 +430,9 @@ export function Shell() {
                   <div className="muted small">{roleNames || "Без роли"}</div>
                 </div>
                 <NavLink to="/profile" role="menuitem" onClick={() => setMenu(false)}><UserIcon size={16} aria-hidden /> Мой профиль и пароль</NavLink>
+                <button role="menuitemcheckbox" aria-checked={sound.on} onClick={() => setSound({ on: !sound.on })}>
+                  {sound.on ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />} Звук оповещений: {sound.on ? "включён" : "выключен"}
+                </button>
                 <button role="menuitem" onClick={async () => { await logout(); nav("/login"); }}><LogOut size={16} aria-hidden /> Выйти</button>
               </div>
             )}

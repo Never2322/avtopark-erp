@@ -9,6 +9,9 @@ import { initTheme } from "./theme";
 import { ToastProvider } from "./ui";
 import { App } from "./App";
 import "./styles.css";
+import { unlockSoundOnFirstGesture } from "./sound";
+
+unlockSoundOnFirstGesture();
 
 const client = new QueryClient({
   defaultOptions: {
