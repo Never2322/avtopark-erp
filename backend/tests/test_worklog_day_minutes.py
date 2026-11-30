@@ -118,10 +118,10 @@ def test_timesheet_in_tons_for_batredinov(world, make_client):
     rows = {r["employee_id"]: r for r in sheet["rows"]}
     assert rows[lid]["days"][n]["work"] == 2500                                          # теперь и в обычном табеле
     with session_factory()() as db:
-        db.get(LegalEntity, world.A).name = "ИП Батрединов С. А. Х."
+        db.get(LegalEntity, world.A).name = "ИП Бадретдинов С. А. Х."
         db.commit()
     sheet = d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()
-    assert sheet["mode"] == "tons" and sheet["can_mode"]
+    assert sheet["mode"] == "tons" and sheet["can_mode"] is False                  # у ИП Бадретдинова только тонны, без переключателя
     rows = {r["employee_id"]: r for r in sheet["rows"]}
     assert rows[world.d1]["days"][n] == {"tons": 12.5, "trips": 2, "total": 7500.0}
     assert rows[lid]["days"][n]["tons"] == 12.5 and rows[lid]["totals"]["total"] == 2500
@@ -130,9 +130,19 @@ def test_timesheet_in_tons_for_batredinov(world, make_client):
     assert sheet["day_tons"][n] == 12.5
     x = d.get("/timesheet/export.xlsx", params={"month": MONTH, "legal_entity_id": world.A})
     assert x.status_code == 200
-    # можно переключить обратно в часы и снова в тонны
-    assert make_client("drv1").put("/timesheet/mode", {"legal_entity_id": world.A, "tons": False}).status_code in (403, 404)
+    assert d.put("/timesheet/mode", {"legal_entity_id": world.A, "tons": False}).status_code == 422
+    assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "tons"
+    # талон, записанный по ошибке на другое юрлицо, но на машину ИП, тоже идёт в табель ИП
+    ticket(world, world.d1, "4", entity=world.B)
+    sheet = d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()
+    assert sheet["totals"]["tons"] == 16.5
+
+
+def test_other_entities_switch_between_hours_and_tons(world, make_client):
+    d = make_client("dir_a")
+    assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "hours"
+    assert make_client("drv1").put("/timesheet/mode", {"legal_entity_id": world.A, "tons": True}).status_code in (403, 404)
+    assert d.put("/timesheet/mode", {"legal_entity_id": world.A, "tons": True}).status_code == 200
+    assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "tons"
     assert d.put("/timesheet/mode", {"legal_entity_id": world.A, "tons": False}).status_code == 200
     assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "hours"
-    d.put("/timesheet/mode", {"legal_entity_id": world.A, "tons": True})
-    assert d.get("/timesheet", params={"month": MONTH, "legal_entity_id": world.A}).json()["mode"] == "tons"

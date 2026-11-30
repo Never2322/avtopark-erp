@@ -4,6 +4,9 @@ import calendar
 import datetime as dt
 import re
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
 MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
@@ -29,3 +32,18 @@ def parse_month(raw: str | None, default: dt.date) -> dt.date:
 
 def month_days(first: dt.date) -> int:
     return calendar.monthrange(first.year, first.month)[1]
+
+
+# «ИП Бадретдинов» в любом написании (Бадретдинов, Батрединов, Бадрединов, Батретдинов): на нём мусоровозы, табель только в тоннах
+GARBAGE_IP_RE = re.compile(r"ба[дт]р[еэ]?[дт]?[дт]?инов")
+
+
+def garbage_ip(ent) -> bool:
+    return bool(GARBAGE_IP_RE.search(f"{ent.name} {ent.short_name or ''}".lower().replace("ё", "е")))
+
+
+def garbage_ip_id(db: Session) -> int | None:
+    """id юрлица ИП Бадретдинова, если оно одно такое (не в архиве); иначе None."""
+    from app.models import LegalEntity
+    found = [e.id for e in db.scalars(select(LegalEntity).where(LegalEntity.archived_at.is_(None))) if garbage_ip(e)]
+    return found[0] if len(found) == 1 else None

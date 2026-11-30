@@ -9,7 +9,7 @@ import datetime as dt
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.enums import PAY_TARIFF_KINDS, PAY_TARIFF_UNITS, TON_UNITS, WORK_TARIFF_UNITS, WORKLOG_KINDS, WORKLOG_MAX_HOURS
@@ -307,7 +307,14 @@ def month_pay(db: Session, entity_id: int, first: dt.date, last: dt.date, emp_id
     # и грузчиками, вписанными в экипаж вручную): поставили ставку там — она сразу в табеле
     from app.routers.garbage_pay import build_for
     wanted = set(emp_ids)
-    for day in build_for(db, WeighTicket.legal_entity_id == entity_id, first, last)["days"]:
+    # мусоровозы ИП Бадретдинова считаются в его табеле (в тоннах): в табелях других юрлиц их талонов нет, чтобы не было двух начислений
+    from app.services.routes import waste_vehicle_select
+    from app.services.timesheet import garbage_ip_id
+    cond = WeighTicket.legal_entity_id == entity_id
+    ip = garbage_ip_id(db)
+    if ip is not None and ip != entity_id:
+        cond = and_(cond, WeighTicket.vehicle_id.not_in(waste_vehicle_select()))
+    for day in build_for(db, cond, first, last)["days"]:
         n = dt.date.fromisoformat(day["date"]).day
         for x in day["people"]:
             if x["employee_id"] not in wanted or not x["tons"]:

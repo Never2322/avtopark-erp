@@ -155,6 +155,14 @@ def waste_vehicles(db: Session, entity_cond=None) -> list[Vehicle]:
     return list(db.scalars(q.order_by(Vehicle.plate)))
 
 
+def waste_vehicle_select():
+    """select(Vehicle.id) всех мусоровозов: по типу, по марке или модели или добавленных в бригады вручную (как в waste_vehicle_ids)."""
+    return (select(Vehicle.id).join(VehicleType, VehicleType.id == Vehicle.type_id)
+            .where(or_(VehicleType.code.in_(WASTE_CODES), *[func.lower(VehicleType.name).like(f"%{w}%") for w in WASTE_WORDS],
+                       *[func.lower(Vehicle.model).like(f"%{w}%") for w in WASTE_WORDS], *[func.lower(Vehicle.make).like(f"%{w}%") for w in WASTE_WORDS],
+                       Vehicle.in_crews.is_(True))))
+
+
 def waste_vehicle_ids(db: Session, vehicle_ids) -> list[int]:
     ids = list(vehicle_ids or ())
     if not ids:

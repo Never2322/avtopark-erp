@@ -8,9 +8,11 @@
 
 Табель в тоннах (ИП Батрединов и любое юрлицо, где его включили): в клетке дня — тонны, вывезенные сотрудником (у грузчика — тонны его машины),
 итог — зарплата за тонны ровно как в «Зарплате мусоровозов». Часы работы и ремонта в таком табеле не учитываются.
-Юрлицо, в названии которого есть «Батрединов», считается в тоннах сразу; переключить можно кнопкой на странице табеля.
+ИП Бадретдинов (в любом написании) — всегда в тоннах, без переключателя; в табель идут талоны юрлица и талоны его машин.
+Остальные юрлица можно переключить кнопкой на странице табеля.
 """
 import datetime as dt
+import re
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
@@ -22,7 +24,7 @@ from app.common import fail
 from app.db import get_db
 from app.exporting import check_format, table_response
 from app.deps import Principal, current, require
-from app.models import AppSetting, Employee, EmploymentAssignment, LegalEntity, WeighTicket, WorkLog
+from app.models import AppSetting, Employee, EmploymentAssignment, LegalEntity, Vehicle, WeighTicket, WorkLog
 from app.registry import allowed_entities
 from app.resources import job_today
 from app.services import payroll as pay
@@ -37,15 +39,20 @@ class ModeIn(BaseModel):
     tons: bool
 
 
+garbage_ip = ts.garbage_ip
+
+
 def tons_mode(db: Session, ent: LegalEntity) -> bool:
-    """Табель этого юрлица в тоннах? Явный выбор на странице; без него — да для «ИП Батрединов» (там вся зарплата за тонны)."""
+    """Табель этого юрлица в тоннах? У ИП Бадретдинова — всегда (там вся зарплата за тонны). У остальных — как выбрали на странице."""
+    if garbage_ip(ent):
+        return True
     row = db.get(AppSetting, MODE_KEY)
     chosen = (row.value or {}) if row else {}
     if ent.id in chosen.get("on", []):
         return True
     if ent.id in chosen.get("off", []):
         return False
-    return "батрединов" in f"{ent.name} {ent.short_name or ''}".lower()
+    return False
 
 
 def _month(raw: str | None) -> dt.date:
@@ -118,7 +125,18 @@ def _tons_cells(garbage: dict) -> dict[int, dict[int, dict]]:
 def build(db: Session, p: Principal, ent: LegalEntity, first: dt.date, code: str = "timesheet.view") -> dict:
     from app.routers.garbage_pay import build_for
     last = first.replace(day=ts.month_days(first))
-    garbage = build_for(db, WeighTicket.legal_entity_id == ent.id, first, last)
+    tons = tons_mode(db, ent)
+    # табель в тоннах: талоны юрлица и его машин; у ИП Бадретдинова — ещё и все талоны мусоровозов, на какое бы юрлицо их ни записали:
+    # его табель — это «Зарплата мусоровозов» (водители и грузчики, тонны и ставки оттуда)
+    if tons:
+        parts = [WeighTicket.legal_entity_id == ent.id, WeighTicket.vehicle_id.in_(select(Vehicle.id).where(Vehicle.legal_entity_id == ent.id))]
+        if garbage_ip(ent):
+            from app.services.routes import waste_vehicle_select
+            parts.append(WeighTicket.vehicle_id.in_(waste_vehicle_select()))
+        cond = or_(*parts)
+    else:
+        cond = WeighTicket.legal_entity_id == ent.id
+    garbage = build_for(db, cond, first, last)
     in_garbage = {m["employee_id"] for m in garbage["month"]}
     people = _people(db, ent.id, first, last, in_garbage)
     today = job_today()
@@ -128,9 +146,9 @@ def build(db: Session, p: Principal, ent: LegalEntity, first: dt.date, code: str
         "month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}", "month_gen": ts.MONTHS_GEN[first.month - 1],
         "legal_entity": {"id": ent.id, "name": ent.short_name or ent.name, "full_name": ent.name},
         "entities": [x for x in allowed_entities(db, p, code) if p.can("worklog.view", x["id"])], "days": days,
-        "can_export": p.can("timesheet.export", ent.id), "can_add": p.can("worklog.create", ent.id), "can_mode": p.can("worklog.edit", ent.id),
+        "can_export": p.can("timesheet.export", ent.id), "can_add": p.can("worklog.create", ent.id), "can_mode": p.can("worklog.edit", ent.id) and not garbage_ip(ent),
     }
-    if tons_mode(db, ent):
+    if tons:
         cells_by = _tons_cells(garbage)
         rows, day_tons, day_money = [], {}, {}
         grand = {"tons": 0.0, "trips": 0, "total": 0.0}
@@ -193,6 +211,8 @@ def set_mode(body: ModeIn, p: Principal = Depends(require("timesheet.view")), db
         raise fail(404, "not_found", "Юридическое лицо не найдено")
     if not p.can("worklog.edit", ent.id):
         raise fail(403, "forbidden", "Переключать табель может тот, кто правит часы работы в этом юрлице")
+    if garbage_ip(ent) and not body.tons:
+        raise fail(422, "tons_only", "У ИП Бадретдинова табель всегда в тоннах: на нём мусоровозы")
     row = db.get(AppSetting, MODE_KEY)
     value = dict(row.value or {}) if row else {}
     on = [x for x in value.get("on", []) if x != ent.id]
