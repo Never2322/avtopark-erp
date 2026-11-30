@@ -4,9 +4,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Camera, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
 import { api, errorText, get, post, upload } from "../api";
 import { fmtSize } from "../format";
+import { Ava, ProfileModal, useMyProfile } from "../components/ProfileEditor";
 import { Alert, Button, Empty, Field, Modal, Spinner, useToast } from "../ui";
 
 type ChatFile = { id: number; name: string; size: number; type: string; image: boolean; width: number | null; height: number | null; voice?: boolean; duration_ms?: number | null };
@@ -34,19 +35,6 @@ type ChatRow = { id: number; is_group: boolean; title: string; members: number; 
 type Head = { id: number; is_group: boolean; title: string; can_write: boolean; avatar_user_id: number | null; phone: string;
   members: { user_id: number; name: string; me: boolean; phone: string; avatar: boolean }[] };
 type Person = { user_id: number; name: string; position: string; phone: string; avatar: boolean };
-type Profile = { user_id: number; display_name: string; default_name: string; name: string; phone: string; avatar: boolean; limited: boolean };
-
-/** Аватар: фото из профиля чата или первые буквы имени. ver — чтобы после смены фото браузер взял новое. */
-function Ava({ name, userId, group, size, ver }: { name: string; userId?: number | null; group?: boolean; size?: "sm" | "lg"; ver?: number }) {
-  const [broken, setBroken] = useState(false);
-  return (
-    <span className={`chat-ava ${group ? "group" : ""} ${size ?? ""}`} aria-hidden>
-      {group ? <Users size={size === "sm" ? 14 : 17} /> : userId && !broken
-        ? <img src={`/api/chats/avatar/${userId}${ver ? `?v=${ver}` : ""}`} alt="" onError={() => setBroken(true)} />
-        : initials(name)}
-    </span>
-  );
-}
 
 const POLL_MS = 4000;
 const time = (iso: string) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
@@ -61,7 +49,6 @@ function shortWhen(iso: string) {
   const d = new Date(iso);
   return d.toDateString() === new Date().toDateString() ? time(iso) : d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
 }
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
 
 export function Chats() {
   const { id } = useParams();
@@ -71,7 +58,7 @@ export function Chats() {
   const [profileVer, setProfileVer] = useState(0);
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["chats"], queryFn: () => get<{ items: ChatRow[] }>("/chats"), refetchInterval: 10_000 });
-  const me = useQuery({ queryKey: ["chat-profile"], queryFn: () => get<Profile>("/chats/me/profile"), staleTime: 60_000 });
+  const me = useMyProfile();
   const [editProfile, setEditProfile] = useState(false);
   const needPhone = !!me.data && !me.data.phone;
   const rows = (list.data?.items ?? []).filter((c) => !q.trim() || c.title.toLowerCase().includes(q.trim().toLowerCase()));
@@ -118,7 +105,7 @@ export function Chats() {
       </section>
       {dialog && <NewChat mode={dialog} onClose={() => setDialog(null)} />}
       {(editProfile || (needPhone && !dismissed)) && me.data && <ProfileModal profile={me.data} required={needPhone}
-        onClose={() => { setEditProfile(false); setDismissed(true); }} onSaved={() => setProfileVer(Date.now())} />}
+        onClose={() => { setEditProfile(false); setDismissed(true); setProfileVer(Date.now()); }} />}
     </div>
   );
 }
@@ -338,7 +325,7 @@ function ChatView({ id }: { id: number }) {
                         <Download size={16} aria-hidden />
                       </a>
                     ))}
-                    {m.deleted ? <i className="muted">Сообщение удалено</i> : m.text && <span className="chat-text">{m.text}</span>}
+                    {m.deleted ? <i className="muted">Сообщение удалено</i> : m.text && <span className="chat-text"><Linkified text={m.text} /></span>}
                     <span className="chat-meta">
                       {time(m.created_at)}
                       {m.mine && !m.deleted && (m.id <= readUpto ? <CheckCheck size={14} aria-label="Прочитано" className="read" /> : <Check size={14} aria-label="Отправлено" />)}
@@ -605,57 +592,22 @@ function VoicePlayer({ src, durationMs, seed, mine }: { src: string; durationMs:
   );
 }
 
-/** Мой профиль в чатах: как меня зовут в переписке, телефон (обязателен) и фото. */
-function ProfileModal({ profile, required, onClose, onSaved }: { profile: Profile; required: boolean; onClose: () => void; onSaved: () => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [name, setName] = useState(profile.display_name);
-  const [phone, setPhone] = useState(profile.phone);
-  const [errs, setErrs] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [ver, setVer] = useState(Date.now());
-  const [hasAvatar, setHasAvatar] = useState(profile.avatar);
-  const pick = useRef<HTMLInputElement>(null);
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["chat-profile"] }); qc.invalidateQueries({ queryKey: ["chats"] }); qc.invalidateQueries({ queryKey: ["chat"] }); onSaved(); };
-  const uploadAvatar = async (f: File | undefined) => {
-    if (!f) return;
-    if (!f.type.startsWith("image/")) { toast.error("Нужна картинка: JPEG, PNG или WebP"); return; }
-    const form = new FormData();
-    form.append("file", f, f.name);
-    try { await upload("/chats/me/avatar", form); setHasAvatar(true); setVer(Date.now()); refresh(); } catch (e) { toast.error(errorText(e)); }
-  };
-  const removeAvatar = async () => {
-    try { await api("DELETE", "/chats/me/avatar"); setHasAvatar(false); refresh(); } catch (e) { toast.error(errorText(e)); }
-  };
-  const save = async () => {
-    setBusy(true); setErrs({});
-    try { await api("PUT", "/chats/me/profile", { display_name: name, phone }); refresh(); toast.success("Профиль сохранён"); onClose(); }
-    catch (e) {
-      const err = e as { field?: string; fields?: Record<string, string>; message?: string };
-      if (err.fields) setErrs(err.fields); else if (err.field) setErrs({ [err.field]: err.message ?? "" }); else toast.error(errorText(e));
-    } finally { setBusy(false); }
-  };
-  return (
-    <Modal title="Мой профиль в чатах" onClose={onClose}
-      footer={<><Button onClick={onClose}>{required ? "Позже" : "Отмена"}</Button><Button variant="primary" loading={busy} onClick={save}>Сохранить</Button></>}>
-      <div className="stack">
-        {required && <Alert tone="warning">Укажите свой номер телефона: он виден собеседникам в чате. Без телефона сообщения не отправляются.</Alert>}
-        <div className="profile-ava-row">
-          <Ava name={name || profile.default_name} userId={hasAvatar ? profile.user_id : null} size="lg" ver={ver} />
-          <div className="stack-sm">
-            <input ref={pick} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { uploadAvatar(e.target.files?.[0]); e.target.value = ""; }} />
-            <Button size="sm" icon={Camera} onClick={() => pick.current?.click()}>{hasAvatar ? "Сменить фото" : "Выбрать фото"}</Button>
-            {hasAvatar && <Button size="sm" variant="ghost" icon={Trash2} onClick={removeAvatar}>Убрать фото</Button>}
-            <span className="muted small">Фото по желанию: его видят все в чатах</span>
-          </div>
-        </div>
-        <Field label="Как вас зовут в чатах" error={errs.display_name} hint={`Пусто — как в карточке: ${profile.default_name}`}>
-          <input className="input" value={name} maxLength={80} placeholder={profile.default_name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Номер телефона *" error={errs.phone} hint="Обязательно. Например +7 913 123-45-67">
-          <input className="input" type="tel" inputMode="tel" autoComplete="tel" value={phone} maxLength={40} placeholder="+7 ___ ___-__-__" onChange={(e) => setPhone(e.target.value)} />
-        </Field>
-      </div>
-    </Modal>
-  );
+
+// ссылки в сообщениях: http(s)://… и www.… становятся кликабельными (открываются в новой вкладке)
+const URL_RE = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/gi;
+function Linkified({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    let url = m[0];
+    const tail = url.match(/[.,!?;:)»"']+$/)?.[0] ?? "";              // знак препинания после ссылки — не часть ссылки
+    if (tail && !(tail === ")" && url.includes("("))) url = url.slice(0, -tail.length);
+    const at = m.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    const href = url.toLowerCase().startsWith("www.") ? `https://${url}` : url;
+    parts.push(<a key={at} href={href} target="_blank" rel="noopener noreferrer nofollow" className="chat-link" onClick={(e) => e.stopPropagation()}>{url}</a>);
+    last = at + url.length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return <>{parts}</>;
 }

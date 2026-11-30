@@ -10,6 +10,7 @@ import { ConnectionBar, useOutboxSync } from "./Outbox";
 import { BellMenu, useNotifSummary } from "./Bell";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./Logo";
+import { Ava, useMyProfile } from "./ProfileEditor";
 import { useAuth } from "../auth";
 import { get } from "../api";
 import { applyLayout, MenuEditor, type MenuLayoutRes } from "./MenuEditor";
@@ -261,6 +262,8 @@ export function Shell() {
   });
 
   const notif = useNotifSummary();
+  const myProfile = useMyProfile();
+  const myName = myProfile.data?.name || me!.display_name || me!.login;
   const news = notif.data?.news_unread ?? 0;
   // непрочитанные сообщения в чатах: проверяются раз в 20 секунд
   const chatUnread = useQuery({ queryKey: ["chats-unread"], queryFn: () => get<{ unread: number }>("/chats/unread"), refetchInterval: 20_000 });
@@ -405,18 +408,18 @@ export function Shell() {
           )}
           <div className="user-menu" ref={menuRef}>
             <button className="btn" onClick={() => setMenu((v) => !v)} aria-expanded={menu} aria-haspopup="menu"
-              aria-label={`Меню пользователя: ${me!.display_name || me!.login}`}>
-              <UserIcon size={16} aria-hidden />
-              <span className="hide-sm">{me!.display_name || me!.login}</span>
+              aria-label={`Меню пользователя: ${myName}`}>
+              {myProfile.data ? <Ava name={myName} userId={myProfile.data.avatar ? myProfile.data.user_id : null} size="xs" /> : <UserIcon size={16} aria-hidden />}
+              <span className="hide-sm">{myName}</span>
               <ChevronDown size={14} aria-hidden />
             </button>
             {menu && (
               <div className="menu" role="menu">
                 <div className="who">
-                  <strong>{me!.display_name || me!.login}</strong>
+                  <strong>{myName}</strong>
                   <div className="muted small">{roleNames || "Без роли"}</div>
                 </div>
-                <NavLink to="/profile" role="menuitem" onClick={() => setMenu(false)}><UserIcon size={16} aria-hidden /> Профиль и пароль</NavLink>
+                <NavLink to="/profile" role="menuitem" onClick={() => setMenu(false)}><UserIcon size={16} aria-hidden /> Мой профиль и пароль</NavLink>
                 <button role="menuitem" onClick={async () => { await logout(); nav("/login"); }}><LogOut size={16} aria-hidden /> Выйти</button>
               </div>
             )}

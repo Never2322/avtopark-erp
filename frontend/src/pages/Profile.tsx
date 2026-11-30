@@ -4,6 +4,7 @@ import { KeyRound, LogOut, ShieldCheck } from "lucide-react";
 import { useAuth } from "../auth";
 import { ApiError, post } from "../api";
 import { Alert, Button, Card, Field, PageHeader, useForm, useToast } from "../ui";
+import { ProfileEditor, useMyProfile } from "../components/ProfileEditor";
 import { ChannelsCard } from "../components/ChannelsCard";
 
 function PasswordForm({ forced }: { forced?: boolean }) {
@@ -58,6 +59,7 @@ export function ForcedPassword() {
 
 export function Profile() {
   const { me, logout } = useAuth();
+  const profile = useMyProfile();
   const toast = useToast();
   const nav = useNavigate();
   const others = async () => {
@@ -67,6 +69,9 @@ export function Profile() {
   return (
     <>
       <PageHeader title="Профиль" sub={me!.display_name || me!.login} />
+      <Card title="Мой профиль" className="pf-card">
+        {profile.data ? <ProfileEditor profile={profile.data} /> : <span className="muted">Загрузка…</span>}
+      </Card>
       <div className="grid cols-2">
         <Card title="Пароль"><PasswordForm /></Card>
         <div className="stack">
