@@ -33,8 +33,8 @@ PERMISSIONS = (
 SIGNING = '''
     signingConfigs {
         create("release") {
-            val keystoreProperties = java.util.Properties()
-            keystoreProperties.load(java.io.FileInputStream(rootProject.file("keystore.properties")))
+            val keystoreProperties = Properties()
+            keystoreProperties.load(FileInputStream(rootProject.file("keystore.properties")))
             keyAlias = keystoreProperties["keyAlias"] as String
             keyPassword = keystoreProperties["password"] as String
             storeFile = file(keystoreProperties["storeFile"] as String)
@@ -125,6 +125,10 @@ def add_signing() -> bool:
     (GEN / "keystore.properties").write_text(f"password={password}\nkeyAlias={alias}\nstoreFile={store.as_posix()}\n", encoding="utf-8")
     app = APP / "build.gradle.kts"
     text = app.read_text(encoding="utf-8")
+    # внутри android { } имя «java» — это настройка Gradle, а не библиотека Java: классы подключаем import-ом в начале файла
+    for imp in ("import java.util.Properties", "import java.io.FileInputStream"):
+        if not re.search(rf"(?m)^{re.escape(imp)}\s*$", text):
+            text = f"{imp}\n{text}"
     if 'create("release")' not in text:
         text = sub_once(r"(\nandroid\s*\{\n)", lambda m: m.group(1) + SIGNING, text, "блок android { }")
         text = sub_once(r'(getByName\("release"\)\s*\{)', r'\1\n            signingConfig = signingConfigs.getByName("release")', text,
