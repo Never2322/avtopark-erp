@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { BarChart3, CalendarRange, Fuel as FuelIcon, MessagesSquare, NotebookPen, ReceiptText, Settings2, Signpost, Table2, Timer, UserPlus, Wallet as WalletIcon, Weight } from "lucide-react";
+import { put } from "../api";
+import { Button, Modal } from "../ui";
 import { AlertTriangle, ArrowDown, ArrowUp, BellRing, CalendarCheck, CalendarClock, CheckCircle2, ClipboardCheck, ClipboardList, Cog, Droplets, Fuel, Gavel, Hammer, History, Package, PackageSearch, PieChart, Plus, Recycle, Scissors, ShieldCheck, ShoppingBag, Truck, Wallet, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { get } from "../api";
@@ -308,12 +311,12 @@ export function Dashboard() {
   const monthName = d ? new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC", month: "long" }).format(new Date(`${d.date}T12:00:00Z`)) : "";
   const hasData = !!d && !!(d.vehicles || d.requests || d.waybills || d.jobs || d.fines || d.garbage || rem.data);
   const tasksTotal = d?.reminders?.total ?? (rem.data ? rem.data.due + rem.data.soon : null);
-  const actions = [
-    can("vehicles.create") && { to: "/vehicles?new=1", icon: Truck, label: "Добавить технику" },
-    can("requests.create") && { to: "/requests?new=1", icon: Wrench, label: "Обращение на ремонт" },
-    (can("waybills.create") || can("waybills.create_own")) && { to: "/waybills?new=1", icon: ClipboardList, label: "Путевой лист" },
-    can("orders.view") && { to: "/orders", icon: PackageSearch, label: "Заказы" },
-  ].filter(Boolean) as { to: string; icon: LucideIcon; label: string }[];
+  // быстрые действия: каждый выбирает, какие ему нужны (кнопка «Настроить»); из каталога видно только то, на что есть права
+  const quickAll = QUICK.filter((a) => a.ok(can));
+  const quickPick = useQuery({ queryKey: ["quick-actions"], queryFn: () => get<{ items: string[] | null }>("/chats/me/quick-actions"), staleTime: 5 * 60_000 });
+  const [tuneQuick, setTuneQuick] = useState(false);
+  const chosen = quickPick.data?.items;
+  const actions = chosen ? chosen.map((id) => quickAll.find((a) => a.id === id)).filter(Boolean) as QuickAction[] : quickAll.filter((a) => a.byDefault);
 
   return (
     <>
@@ -467,11 +470,14 @@ export function Dashboard() {
                   </div>
                 </Card>
               )}
-              {actions.length > 0 && (
-                <Card title="Быстрые действия" icon={Plus} className="quick-card">
-                  <div className="quick">
-                    {actions.map((a) => <Link key={a.to} to={a.to} className="quick-btn"><a.icon size={22} aria-hidden /><span>{a.label}</span></Link>)}
-                  </div>
+              {quickAll.length > 0 && (
+                <Card title="Быстрые действия" icon={Plus} className="quick-card"
+                  actions={<button type="button" className="link-btn" onClick={() => setTuneQuick(true)}><Settings2 size={14} aria-hidden /> Настроить</button>}>
+                  {actions.length === 0 ? <p className="muted small" style={{ margin: 0 }}>Здесь пусто. Нажмите «Настроить» и выберите нужные кнопки.</p> : (
+                    <div className="quick">
+                      {actions.map((a) => <Link key={a.id} to={a.to} className="quick-btn"><a.icon size={22} aria-hidden /><span>{a.label}</span></Link>)}
+                    </div>
+                  )}
                 </Card>
               )}
               {isNewYearSeason(d.date) && <NewYearTile today={d.date} />}
@@ -524,6 +530,63 @@ export function Dashboard() {
           </div>
         )}
       </QueryState>
+      {tuneQuick && <QuickTune all={quickAll} chosen={actions.map((a) => a.id)} onClose={() => setTuneQuick(false)} />}
     </>
+  );
+}
+
+type Can = (perm: string) => boolean;
+interface QuickAction { id: string; to: string; icon: LucideIcon; label: string; ok: (can: Can) => boolean; byDefault?: boolean }
+/** Каталог быстрых действий. Видны только те, на что у человека есть права; byDefault — что стоит, пока человек ничего не выбрал. */
+const QUICK: QuickAction[] = [
+  { id: "vehicle", to: "/vehicles?new=1", icon: Truck, label: "Добавить технику", ok: (c) => c("vehicles.create"), byDefault: true },
+  { id: "request", to: "/requests?new=1", icon: Wrench, label: "Обращение на ремонт", ok: (c) => c("requests.create"), byDefault: true },
+  { id: "waybill", to: "/waybills?new=1", icon: ClipboardList, label: "Путевой лист", ok: (c) => c("waybills.create") || c("waybills.create_own"), byDefault: true },
+  { id: "orders", to: "/orders", icon: PackageSearch, label: "Заказы", ok: (c) => c("orders.view"), byDefault: true },
+  { id: "chats", to: "/chats", icon: MessagesSquare, label: "Чаты", ok: () => true },
+  { id: "bill", to: "/bills/new", icon: ReceiptText, label: "Внести счёт", ok: (c) => c("bills.create") },
+  { id: "fuel", to: "/fuel-fills?new=1", icon: FuelIcon, label: "Заправка", ok: (c) => c("fuel_fills.create") },
+  { id: "trip", to: "/trips?new=1", icon: NotebookPen, label: "Рейс", ok: (c) => c("trips.create") },
+  { id: "hours", to: "/worklog?new=1", icon: Timer, label: "Внести часы", ok: (c) => c("worklog.create") },
+  { id: "tonnage", to: "/weigh-tickets", icon: Weight, label: "Тоннаж", ok: (c) => c("weigh_tickets.view") },
+  { id: "garbage-salary", to: "/garbage-salary", icon: WalletIcon, label: "Зарплата мусоровозов", ok: (c) => c("worklog.view") },
+  { id: "timesheet", to: "/timesheet", icon: Table2, label: "Табель", ok: (c) => c("timesheet.view") },
+  { id: "route-board", to: "/route-board", icon: CalendarRange, label: "Маршруты по дням", ok: (c) => c("route_plan.view") },
+  { id: "routes", to: "/garbage-routes", icon: Signpost, label: "Маршруты", ok: (c) => c("garbage_routes.view") },
+  { id: "reports", to: "/reports", icon: BarChart3, label: "Отчёты", ok: (c) => c("reports.view") },
+  { id: "expenses", to: "/expenses", icon: WalletIcon, label: "Расходы", ok: (c) => c("reports.money") },
+  { id: "employee", to: "/employees?new=1", icon: UserPlus, label: "Новый сотрудник", ok: (c) => c("employees.create") },
+  { id: "calendar", to: "/calendar", icon: CalendarClock, label: "Календарь", ok: (c) => c("calendar.view") },
+  { id: "reminders", to: "/reminders", icon: BellRing, label: "Напоминания", ok: (c) => c("reminders.view") },
+];
+
+/** Окно «Быстрые действия»: отметьте нужные кнопки, порядок — как отмечали. */
+function QuickTune({ all, chosen, onClose }: { all: QuickAction[]; chosen: string[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [sel, setSel] = useState<string[]>(chosen);
+  const [busy, setBusy] = useState(false);
+  const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const save = async (items: string[] | null) => {
+    setBusy(true);
+    try { await put("/chats/me/quick-actions", { items: items ?? all.filter((a) => a.byDefault).map((a) => a.id) }); qc.invalidateQueries({ queryKey: ["quick-actions"] }); onClose(); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Быстрые действия" onClose={onClose}
+      footer={<><Button variant="ghost" onClick={() => save(null)}>Как было</Button><Button onClick={onClose}>Отмена</Button><Button variant="primary" loading={busy} onClick={() => save(sel)}>Сохранить ({sel.length})</Button></>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>Отметьте кнопки, которые нужны вам на главной. Порядок — в каком отмечаете. Настройка только ваша, у других остаётся своя.</p>
+        <div className="quick-tune">
+          {all.map((a) => {
+            const i = sel.indexOf(a.id);
+            return (
+              <button type="button" key={a.id} className={`quick-tune-item ${i >= 0 ? "on" : ""}`} onClick={() => toggle(a.id)} aria-pressed={i >= 0}>
+                <a.icon size={18} aria-hidden /><span>{a.label}</span>{i >= 0 && <span className="quick-tune-n">{i + 1}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </Modal>
   );
 }

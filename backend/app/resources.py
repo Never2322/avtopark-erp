@@ -1556,16 +1556,35 @@ def _route_before_void(db, obj):
         raise Invalid({"_": f"Маршрут стоит в расписании ({n}). Сначала уберите его оттуда или поставьте другой маршрут"})
 
 
+def _route_moved(db, p, obj, old_entity):
+    """Маршрут перенесли в другое юрлицо: его расписание на машинах нового юрлица переезжает вместе с ним."""
+    plans = list(db.scalars(select(RoutePlan).where(RoutePlan.route_id == obj.id, RoutePlan.archived_at.is_(None))))
+    stay = 0
+    for pl in plans:
+        v = db.get(Vehicle, pl.vehicle_id)
+        if v is not None and v.legal_entity_id == obj.legal_entity_id:
+            pl.legal_entity_id = obj.legal_entity_id
+        else:
+            stay += 1
+    if stay:
+        return [f"В расписании этого маршрута {stay} {'запись' if stay == 1 else 'записи' if stay < 5 else 'записей'} на машинах прежнего юрлица: "
+                "перенесите эти машины в новое юрлицо или поставьте в расписание другой мусоровоз"]
+    return []
+
+
 register(R(
     key="garbage_routes", title="Маршруты мусоровозов", one="маршрут", model=GarbageRoute,
     fields=[
         F("name", "Название маршрута", required=True, max=120, wide=True, hint="Как маршрут называют в работе, например: Центр-1"),
+        F("vehicle_id", "Мусоровоз", "ref", ref="vehicle", filter=True,
+          hint="Машина, закреплённая за маршрутом: сама подставляется в «Расписание маршрутов». Можно не указывать"),
         F("streets", "Улицы", "textarea", wide=True, list=False, hint="Каждая улица с новой строки, в том порядке, в каком едет машина"),
         F("note", "Заметка", "textarea", list=False),
     ],
     cols=[Col("streets_short", "Улицы")],
-    search=("name", "streets", "note"), order=("name",), computed=_route_computed, before_void=_route_before_void,
-    unique_field="name", unique_text="Маршрут с таким названием уже есть",
+    search=("name", "streets", "note"), search_refs=(("vehicle_id", Vehicle, ("plate", "make", "model")),),
+    order=("name",), computed=_route_computed, before_void=_route_before_void,
+    unique_field="name", unique_text="Маршрут с таким названием уже есть", movable=True, on_move=_route_moved,
 ))
 
 

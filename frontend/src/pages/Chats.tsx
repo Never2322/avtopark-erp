@@ -4,12 +4,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, CheckCheck, Download, FileText, LogOut, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
+import { ArrowLeft, Camera, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
 import { api, errorText, get, post, upload } from "../api";
 import { fmtSize } from "../format";
 import { Alert, Button, Empty, Field, Modal, Spinner, useToast } from "../ui";
 
-type ChatFile = { id: number; name: string; size: number; type: string; image: boolean; width: number | null; height: number | null };
+type ChatFile = { id: number; name: string; size: number; type: string; image: boolean; width: number | null; height: number | null; voice?: boolean; duration_ms?: number | null };
 type Msg = { id: number; author_id: number | null; author: string; mine: boolean; text: string; deleted: boolean; created_at: string; files: ChatFile[] };
 
 const MAX_FILES = 10;
@@ -17,7 +17,9 @@ const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 50 * 1024 * 1024;
 const fileUrl = (chat: number, f: ChatFile, mode: "" | "thumb" | "download" = "") => `/api/chats/${chat}/files/${f.id}${mode ? `?${mode}=1` : ""}`;
 /** Подпись вложений для списка чатов, если текста нет. */
-const filesLabel = (files: ChatFile[]) => (files.every((f) => f.image) ? (files.length > 1 ? `📷 Фото: ${files.length}` : "📷 Фото") : `📎 ${files.length > 1 ? `Файлов: ${files.length}` : files[0].name}`);
+const mmss = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const VOICE_MAX_MS = 5 * 60 * 1000;                     // запись останавливается сама через 5 минут
+const filesLabel = (files: ChatFile[]) => files[0]?.voice ? `🎤 Голосовое ${mmss(files[0].duration_ms ?? 0)}` : (files.every((f) => f.image) ? (files.length > 1 ? `📷 Фото: ${files.length}` : "📷 Фото") : `📎 ${files.length > 1 ? `Файлов: ${files.length}` : files[0].name}`);
 
 // эмодзи по группам: самые нужные в рабочей переписке сверху
 const EMOJI: { title: string; list: string }[] = [
@@ -28,9 +30,23 @@ const EMOJI: { title: string; list: string }[] = [
   { title: "Знаки", list: "✅ ☑️ ✔️ ❌ ❗ ❓ ⚠️ ⛔ 🚫 ⭐ 🌟 ✨ 🔥 💯 💡 🔔 📌 📍 🎉 🎊 🎁 🏆 🥇 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ➕ ➖ ➡️ ⬅️ ⬆️ ⬇️ 🔄" },
   { title: "Погода и еда", list: "☀️ 🌤️ ⛅ ☁️ 🌧️ ⛈️ 🌨️ ❄️ ☃️ 🌬️ 🌫️ 🌈 ☔ 🎄 🎅 ☕ 🍵 🥤 🍔 🍕 🌭 🥪 🍞 🍎 🍰 🍫" },
 ];
-type ChatRow = { id: number; is_group: boolean; title: string; members: number; unread: number; last: Msg | null; updated_at: string };
-type Head = { id: number; is_group: boolean; title: string; members: { user_id: number; name: string; me: boolean }[] };
-type Person = { user_id: number; name: string; position: string };
+type ChatRow = { id: number; is_group: boolean; title: string; members: number; unread: number; last: Msg | null; updated_at: string; avatar_user_id: number | null };
+type Head = { id: number; is_group: boolean; title: string; can_write: boolean; avatar_user_id: number | null; phone: string;
+  members: { user_id: number; name: string; me: boolean; phone: string; avatar: boolean }[] };
+type Person = { user_id: number; name: string; position: string; phone: string; avatar: boolean };
+type Profile = { user_id: number; display_name: string; default_name: string; name: string; phone: string; avatar: boolean; limited: boolean };
+
+/** Аватар: фото из профиля чата или первые буквы имени. ver — чтобы после смены фото браузер взял новое. */
+function Ava({ name, userId, group, size, ver }: { name: string; userId?: number | null; group?: boolean; size?: "sm" | "lg"; ver?: number }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <span className={`chat-ava ${group ? "group" : ""} ${size ?? ""}`} aria-hidden>
+      {group ? <Users size={size === "sm" ? 14 : 17} /> : userId && !broken
+        ? <img src={`/api/chats/avatar/${userId}${ver ? `?v=${ver}` : ""}`} alt="" onError={() => setBroken(true)} />
+        : initials(name)}
+    </span>
+  );
+}
 
 const POLL_MS = 4000;
 const time = (iso: string) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
@@ -51,8 +67,13 @@ export function Chats() {
   const { id } = useParams();
   const chatId = id ? Number(id) : null;
   const [dialog, setDialog] = useState<"direct" | "group" | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const [profileVer, setProfileVer] = useState(0);
   const [q, setQ] = useState("");
   const list = useQuery({ queryKey: ["chats"], queryFn: () => get<{ items: ChatRow[] }>("/chats"), refetchInterval: 10_000 });
+  const me = useQuery({ queryKey: ["chat-profile"], queryFn: () => get<Profile>("/chats/me/profile"), staleTime: 60_000 });
+  const [editProfile, setEditProfile] = useState(false);
+  const needPhone = !!me.data && !me.data.phone;
   const rows = (list.data?.items ?? []).filter((c) => !q.trim() || c.title.toLowerCase().includes(q.trim().toLowerCase()));
 
   return (
@@ -61,17 +82,22 @@ export function Chats() {
         <div className="chat-list-head">
           <h1><MessagesSquare size={20} aria-hidden /> Чаты</h1>
           <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="chat-me" onClick={() => setEditProfile(true)} title="Мой профиль в чатах: имя, телефон, фото" aria-label="Мой профиль в чатах">
+              {me.data ? <Ava name={me.data.name} userId={me.data.avatar ? me.data.user_id : null} size="sm" ver={profileVer} /> : <UserRound size={16} />}
+            </button>
             <Button variant="primary" size="sm" icon={MessageSquarePlus} onClick={() => setDialog("direct")}>Написать</Button>
             <Button size="sm" icon={Users} onClick={() => setDialog("group")} title="Общий чат на несколько человек">Общий</Button>
           </div>
         </div>
+        {needPhone && <button type="button" className="chat-need-phone" onClick={() => setEditProfile(true)}><Phone size={15} aria-hidden /> Укажите свой номер телефона — без него сообщения не отправляются</button>}
+        {me.data?.limited && <p className="muted small chat-limited-note"><Lock size={13} aria-hidden /> Вы пишете только тем, кого выбрал администратор</p>}
         <label className="chat-search"><Search size={15} aria-hidden /><input className="input" placeholder="Найти чат" value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <div className="chat-rows">
           {list.isLoading ? <Spinner /> : list.error ? <Alert tone="error">{errorText(list.error)}</Alert> : rows.length === 0 ? (
             <Empty icon={MessagesSquare} title={q ? "Ничего не нашлось" : "Чатов пока нет"}>{!q && "Нажмите «Написать» и выберите человека — ему придёт сообщение."}</Empty>
           ) : rows.map((c) => (
             <Link key={c.id} to={`/chats/${c.id}`} className={`chat-row ${c.id === chatId ? "on" : ""} ${c.unread ? "unread" : ""}`}>
-              <span className={`chat-ava ${c.is_group ? "group" : ""}`} aria-hidden>{c.is_group ? <Users size={17} /> : initials(c.title)}</span>
+              <Ava name={c.title} group={c.is_group} userId={c.avatar_user_id} ver={profileVer} />
               <span className="chat-row-main">
                 <span className="chat-row-top"><strong>{c.title}</strong><span className="chat-when">{shortWhen(c.last?.created_at ?? c.updated_at)}</span></span>
                 <span className="chat-row-bottom">
@@ -91,6 +117,8 @@ export function Chats() {
         )}
       </section>
       {dialog && <NewChat mode={dialog} onClose={() => setDialog(null)} />}
+      {(editProfile || (needPhone && !dismissed)) && me.data && <ProfileModal profile={me.data} required={needPhone}
+        onClose={() => { setEditProfile(false); setDismissed(true); }} onSaved={() => setProfileVer(Date.now())} />}
     </div>
   );
 }
@@ -113,6 +141,22 @@ function ChatView({ id }: { id: number }) {
   const [viewing, setViewing] = useState<ChatFile | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const rec = useVoiceRecorder();
+  const sendVoice = async () => {
+    const r = await rec.stop();
+    if (!r) return;
+    if (r.ms < 700) { toast.error("Слишком коротко: удерживайте запись хотя бы секунду"); return; }
+    setSending(true);
+    try {
+      const form = new FormData();
+      form.append("voice", r.blob, `voice.${r.ext}`);
+      form.append("duration_ms", String(Math.round(r.ms)));
+      const m = await upload<Msg>(`/chats/${id}/messages/voice`, form);
+      scrollMode.current = { kind: "bottom" };
+      append([m]); readSent.current = m.id;
+      qc.invalidateQueries({ queryKey: ["chats"] });
+    } catch (e) { toast.error(errorText(e)); } finally { setSending(false); }
+  };
   useEffect(() => {                                    // просмотр фото закрывается клавишей Esc
     if (!viewing) return;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setViewing(null); };
@@ -248,9 +292,10 @@ function ChatView({ id }: { id: number }) {
     <>
       <header className="chat-head">
         <Link to="/chats" className="btn ghost icon-btn chat-back" aria-label="К списку чатов"><ArrowLeft size={18} /></Link>
-        <span className={`chat-ava ${h?.is_group ? "group" : ""}`} aria-hidden>{h?.is_group ? <Users size={17} /> : initials(h?.title ?? "")}</span>
+        <Ava name={h?.title ?? ""} group={h?.is_group} userId={h?.avatar_user_id} />
         <div className="chat-head-title">
           <strong>{h?.title ?? "…"}</strong>
+          {h && !h.is_group && h.phone && <a className="chat-phone" href={`tel:${h.phone.replace(/[^\d+]/g, "")}`}><Phone size={12} aria-hidden /> {h.phone}</a>}
           {h?.is_group && <span className="muted small" title={h.members.map((m) => m.name).join(", ")}>{h.members.length} участн. · {h.members.map((m) => (m.me ? "вы" : m.name.split(" ")[0])).join(", ")}</span>}
         </div>
         {h?.is_group && <>
@@ -285,7 +330,8 @@ function ChatView({ id }: { id: number }) {
                         ))}
                       </div>
                     )}
-                    {!m.deleted && m.files?.filter((f) => !f.image).map((f) => (
+                    {!m.deleted && m.files?.filter((f) => f.voice).map((f) => <VoicePlayer key={f.id} src={fileUrl(id, f)} durationMs={f.duration_ms ?? 0} seed={f.id} mine={m.mine} />)}
+                    {!m.deleted && m.files?.filter((f) => !f.image && !f.voice).map((f) => (
                       <a key={f.id} className="chat-doc" href={fileUrl(id, f, "download")} download={f.name} title="Скачать">
                         <span className="chat-doc-ico" aria-hidden><FileText size={18} /></span>
                         <span className="chat-doc-main"><span className="chat-doc-name">{f.name}</span><span className="chat-doc-size">{fmtSize(f.size)}</span></span>
@@ -316,6 +362,17 @@ function ChatView({ id }: { id: number }) {
           ))}
         </div>
       )}
+      {h && !h.can_write ? (
+        <div className="chat-compose chat-cant"><Lock size={16} aria-hidden /> Писать в этот чат нельзя: вам можно писать только тем, кого выбрал администратор</div>
+      ) : rec.state === "recording" ? (
+        <div className="chat-compose chat-recording" role="status" aria-live="polite">
+          <span className="rec-dot" aria-hidden /> <span className="rec-time">{mmss(rec.ms)}</span>
+          <span className="rec-bars" aria-hidden>{Array.from({ length: 28 }, (_, i) => <i key={i} style={{ animationDelay: `${(i % 7) * 0.09}s` }} />)}</span>
+          <span className="muted small rec-hint">Идёт запись</span>
+          <Button variant="ghost" icon={Trash2} onClick={() => rec.cancel()}>Отмена</Button>
+          <Button variant="primary" icon={SendHorizontal} loading={sending} onClick={sendVoice}>Отправить</Button>
+        </div>
+      ) : (
       <form className="chat-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
         <button type="button" className="btn ghost icon-btn chat-tool" onClick={() => fileInput.current?.click()} aria-label="Приложить файл или фото" title="Приложить файл или фото (можно перетащить в чат или вставить Ctrl+V)"><Paperclip size={19} /></button>
@@ -327,8 +384,14 @@ function ChatView({ id }: { id: number }) {
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => { const fs = Array.from(e.clipboardData.files); if (fs.length) { e.preventDefault(); addFiles(fs); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-        <Button type="submit" variant="primary" icon={SendHorizontal} loading={sending} disabled={!text.trim() && picked.length === 0} aria-label="Отправить">Отправить</Button>
+        {!text.trim() && picked.length === 0 && rec.supported ? (
+          <Button type="button" variant="primary" icon={Mic} loading={sending} onClick={async () => { const err = await rec.start(VOICE_MAX_MS, sendVoice); if (err) toast.error(err); }}
+            aria-label="Записать голосовое" title="Записать голосовое сообщение">Голосовое</Button>
+        ) : (
+          <Button type="submit" variant="primary" icon={SendHorizontal} loading={sending} disabled={!text.trim() && picked.length === 0} aria-label="Отправить">Отправить</Button>
+        )}
       </form>
+      )}
       {viewing && createPortal(
         <div className="chat-lightbox" role="dialog" aria-label={viewing.name} onClick={() => setViewing(null)}>
           <img src={fileUrl(id, viewing)} alt={viewing.name} onClick={(e) => e.stopPropagation()} />
@@ -361,8 +424,8 @@ function PeoplePicker({ people, picked, onToggle, single }: { people: Person[]; 
       <div className="chat-people">
         {shown.length === 0 ? <p className="muted small" style={{ padding: 10 }}>Никого не нашлось</p> : shown.map((p) => (
           <button type="button" key={p.user_id} className={`chat-person ${picked.has(p.user_id) ? "on" : ""}`} onClick={() => onToggle(p.user_id)} aria-pressed={single ? undefined : picked.has(p.user_id)}>
-            <span className="chat-ava sm" aria-hidden>{initials(p.name)}</span>
-            <span className="chat-person-name">{p.name}{p.position && <span className="muted small"> · {p.position}</span>}</span>
+            <Ava name={p.name} userId={p.avatar ? p.user_id : null} size="sm" />
+            <span className="chat-person-name">{p.name}{p.position && <span className="muted small"> · {p.position}</span>}{p.phone && <span className="muted small chat-person-phone">{p.phone}</span>}</span>
             {!single && picked.has(p.user_id) && <Check size={16} aria-hidden className="chat-tick" />}
           </button>
         ))}
@@ -457,4 +520,142 @@ function LocalThumb({ file }: { file: File }) {
     return () => URL.revokeObjectURL(u);
   }, [file]);
   return url ? <img src={url} alt="" /> : null;
+}
+
+/** Запись голоса с микрофона: формат выбирается тот, что умеет браузер (WebM/Opus, на iPhone — MP4). */
+function useVoiceRecorder() {
+  const [state, setState] = useState<"idle" | "recording">("idle");
+  const [ms, setMs] = useState(0);
+  const mr = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
+  const started = useRef(0);
+  const timer = useRef<number | undefined>(undefined);
+  const limit = useRef<number | undefined>(undefined);
+  const done = useRef<((r: { blob: Blob; ms: number; ext: string } | null) => void) | null>(null);
+  const supported = typeof window !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
+
+  const cleanup = () => {
+    window.clearInterval(timer.current); window.clearTimeout(limit.current);
+    mr.current?.stream.getTracks().forEach((t) => t.stop());
+    mr.current = null; setState("idle"); setMs(0);
+  };
+  useEffect(() => () => { if (mr.current && mr.current.state !== "inactive") { done.current = null; mr.current.stop(); } cleanup(); }, []);
+
+  const start = async (maxMs: number, onLimit: () => void): Promise<string | null> => {
+    if (!supported) return "Этот браузер не умеет записывать голос";
+    let stream: MediaStream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch { return "Нет доступа к микрофону: разрешите его в браузере (значок замка или микрофона в адресной строке)"; }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
+    const r = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined);
+    chunks.current = [];
+    r.ondataavailable = (e) => { if (e.data.size) chunks.current.push(e.data); };
+    r.onstop = () => {
+      const mime = r.mimeType || type || "audio/webm";
+      const blob = new Blob(chunks.current, { type: mime });
+      const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+      const took = Date.now() - started.current;
+      cleanup();
+      done.current?.({ blob, ms: took, ext });
+      done.current = null;
+    };
+    mr.current = r;
+    started.current = Date.now();
+    r.start(250);
+    setState("recording");
+    timer.current = window.setInterval(() => setMs(Date.now() - started.current), 200);
+    limit.current = window.setTimeout(onLimit, maxMs);
+    return null;
+  };
+  const stop = () => new Promise<{ blob: Blob; ms: number; ext: string } | null>((resolve) => {
+    if (!mr.current || mr.current.state === "inactive") { resolve(null); return; }
+    done.current = resolve;
+    mr.current.stop();
+  });
+  const cancel = () => { if (mr.current && mr.current.state !== "inactive") { done.current = null; mr.current.stop(); } else cleanup(); };
+  return { state, ms, supported, start, stop, cancel };
+}
+
+/** Проигрыватель голосового: кнопка, «волна» с прогрессом (по ней можно перемотать) и время. */
+function VoicePlayer({ src, durationMs, seed, mine }: { src: string; durationMs: number; seed: number; mine: boolean }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const total = durationMs / 1000;
+  // «волна» одинаковая у одного и того же сообщения: высоты столбиков из его номера
+  const bars = useMemo(() => Array.from({ length: 36 }, (_, i) => 25 + Math.round(Math.abs(Math.sin(seed * 12.9898 + i * 1.7) * 43758.5453) % 1 * 75)), [seed]);
+  const frac = total ? Math.min(1, pos / total) : 0;
+  const toggle = () => { const a = audio.current; if (!a) return; if (a.paused) { a.play().catch(() => setPlaying(false)); } else a.pause(); };
+  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const a = audio.current; if (!a || !total) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    a.currentTime = Math.max(0, Math.min(total, ((e.clientX - box.left) / box.width) * total));
+    setPos(a.currentTime);
+  };
+  return (
+    <div className={`voice ${mine ? "mine" : ""}`}>
+      <button type="button" className="voice-btn" onClick={toggle} aria-label={playing ? "Пауза" : "Прослушать голосовое"}>{playing ? <Pause size={18} /> : <Play size={18} />}</button>
+      <div className="voice-wave" onClick={seek} role="slider" aria-label="Перемотка" aria-valuemin={0} aria-valuemax={Math.round(total)} aria-valuenow={Math.round(pos)} tabIndex={-1}>
+        {bars.map((h, i) => <i key={i} className={i / bars.length < frac ? "on" : ""} style={{ height: `${h}%` }} />)}
+      </div>
+      <span className="voice-time">{mmss((playing || pos ? pos : total) * 1000)}</span>
+      <audio ref={audio} src={src} preload="none" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+        onEnded={() => { setPlaying(false); setPos(0); }} onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)} />
+    </div>
+  );
+}
+
+/** Мой профиль в чатах: как меня зовут в переписке, телефон (обязателен) и фото. */
+function ProfileModal({ profile, required, onClose, onSaved }: { profile: Profile; required: boolean; onClose: () => void; onSaved: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [name, setName] = useState(profile.display_name);
+  const [phone, setPhone] = useState(profile.phone);
+  const [errs, setErrs] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [ver, setVer] = useState(Date.now());
+  const [hasAvatar, setHasAvatar] = useState(profile.avatar);
+  const pick = useRef<HTMLInputElement>(null);
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["chat-profile"] }); qc.invalidateQueries({ queryKey: ["chats"] }); qc.invalidateQueries({ queryKey: ["chat"] }); onSaved(); };
+  const uploadAvatar = async (f: File | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/")) { toast.error("Нужна картинка: JPEG, PNG или WebP"); return; }
+    const form = new FormData();
+    form.append("file", f, f.name);
+    try { await upload("/chats/me/avatar", form); setHasAvatar(true); setVer(Date.now()); refresh(); } catch (e) { toast.error(errorText(e)); }
+  };
+  const removeAvatar = async () => {
+    try { await api("DELETE", "/chats/me/avatar"); setHasAvatar(false); refresh(); } catch (e) { toast.error(errorText(e)); }
+  };
+  const save = async () => {
+    setBusy(true); setErrs({});
+    try { await api("PUT", "/chats/me/profile", { display_name: name, phone }); refresh(); toast.success("Профиль сохранён"); onClose(); }
+    catch (e) {
+      const err = e as { field?: string; fields?: Record<string, string>; message?: string };
+      if (err.fields) setErrs(err.fields); else if (err.field) setErrs({ [err.field]: err.message ?? "" }); else toast.error(errorText(e));
+    } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Мой профиль в чатах" onClose={onClose}
+      footer={<><Button onClick={onClose}>{required ? "Позже" : "Отмена"}</Button><Button variant="primary" loading={busy} onClick={save}>Сохранить</Button></>}>
+      <div className="stack">
+        {required && <Alert tone="warning">Укажите свой номер телефона: он виден собеседникам в чате. Без телефона сообщения не отправляются.</Alert>}
+        <div className="profile-ava-row">
+          <Ava name={name || profile.default_name} userId={hasAvatar ? profile.user_id : null} size="lg" ver={ver} />
+          <div className="stack-sm">
+            <input ref={pick} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { uploadAvatar(e.target.files?.[0]); e.target.value = ""; }} />
+            <Button size="sm" icon={Camera} onClick={() => pick.current?.click()}>{hasAvatar ? "Сменить фото" : "Выбрать фото"}</Button>
+            {hasAvatar && <Button size="sm" variant="ghost" icon={Trash2} onClick={removeAvatar}>Убрать фото</Button>}
+            <span className="muted small">Фото по желанию: его видят все в чатах</span>
+          </div>
+        </div>
+        <Field label="Как вас зовут в чатах" error={errs.display_name} hint={`Пусто — как в карточке: ${profile.default_name}`}>
+          <input className="input" value={name} maxLength={80} placeholder={profile.default_name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Номер телефона *" error={errs.phone} hint="Обязательно. Например +7 913 123-45-67">
+          <input className="input" type="tel" inputMode="tel" autoComplete="tel" value={phone} maxLength={40} placeholder="+7 ___ ___-__-__" onChange={(e) => setPhone(e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
 }

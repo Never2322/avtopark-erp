@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.config import get_settings
 from app.models import (LegalEntity, Permission, Role, RolePermission, User, UserRole, VehicleType)
-from app.permissions import PERMISSIONS, ROLE_DEFAULTS, ROLES
+from app.permissions import PERMISSIONS, ROLE_DEFAULTS, ROLES, read_only
 from app.security import hash_password, password_problem
 
 # (код, название, категория, основное показание)
@@ -45,7 +45,13 @@ def ensure_reference_data(db: Session) -> None:
             db.add(roles[code])
             db.flush()
             # набор по умолчанию выдаётся только новой роли: позже его правят в интерфейсе, и перезаписывать нельзя
-            db.add_all(RolePermission(role_id=roles[code].id, permission_id=perms[c].id) for c in ROLE_DEFAULTS[code])
+            codes = ROLE_DEFAULTS[code]
+            if code == "gen_director" and "director" in roles and roles["director"].id:
+                # генеральный директор видит то же, что исполнительный в этой базе (как его настроили), но только смотрит
+                have = {perm.code for perm in db.scalars(select(Permission).join(RolePermission, RolePermission.permission_id == Permission.id)
+                                                         .where(RolePermission.role_id == roles["director"].id))}
+                codes = read_only(have) or codes
+            db.add_all(RolePermission(role_id=roles[code].id, permission_id=perms[c].id) for c in codes)
         elif fresh:
             # Роль уже есть, а право новое (обновление программы): выдаём его по умолчанию один раз, при появлении.
             # Потом администратор может снять его в «Ролях и правах», и обратно оно не вернётся.

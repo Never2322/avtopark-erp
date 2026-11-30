@@ -16,7 +16,7 @@ interface FieldMeta {
   list: boolean; filter: boolean; sum: boolean; locked: boolean; wide: boolean; show_if: [string, string] | null; suggest: boolean; max: number; default: unknown; more?: boolean; places?: number;
 }
 export interface Meta {
-  key: string; title: string; one: string; scope: "entity" | "global"; entity_from: string | null; date_field: string | null;
+  key: string; title: string; one: string; scope: "entity" | "global"; entity_from: string | null; date_field: string | null; movable?: boolean;
   states: { value: string; label: string }[]; fields: FieldMeta[]; columns: { name: string; label: string; kind: string; sum: boolean; first: boolean }[];
   entities: { id: number; name: string }[]; suggestions: Record<string, string[]>;
   can: { view: boolean; create: boolean; edit: boolean; void: boolean };
@@ -216,21 +216,26 @@ function initialValues(meta: Meta, row: Row | null, entityId: number | null, def
     }
   }
   if (!row && defaults) Object.assign(v, defaults);
+  if (row && meta.movable) v.legal_entity_id = String(row.legal_entity_id ?? "");
   if (!row && meta.scope === "entity" && !meta.entity_from) {
     v.legal_entity_id = entityId && meta.entities.some((e) => e.id === entityId) ? String(entityId) : meta.entities.length === 1 ? String(meta.entities[0].id) : "";
   }
   return v;
 }
 
-function RefSelect({ f, value, onChange, entityId, row, error, disabled }: { f: FieldMeta; value: string; onChange: (v: string) => void; entityId?: number | null; row: Row | null; error?: string; disabled?: boolean }) {
-  const q = useQuery({ queryKey: ["options", f.ref, entityId ?? null], queryFn: () => get<{ items: { id: number; label: string; legal_entity?: string; group?: string }[] }>(`/options/${f.ref}`, { legal_entity_id: GLOBAL_REFS.has(f.ref ?? "") ? undefined : entityId ?? undefined }), staleTime: 30_000 });
+function RefSelect({ f, value, onChange, entityId, row, error, disabled, onFill }: { f: FieldMeta; value: string; onChange: (v: string) => void; entityId?: number | null; row: Row | null; error?: string; disabled?: boolean; onFill?: (fill: Record<string, unknown>) => void }) {
+  const q = useQuery({ queryKey: ["options", f.ref, entityId ?? null], queryFn: () => get<{ items: { id: number; label: string; legal_entity?: string; group?: string; fill?: Record<string, unknown> | null }[] }>(`/options/${f.ref}`, { legal_entity_id: GLOBAL_REFS.has(f.ref ?? "") ? undefined : entityId ?? undefined }), staleTime: 30_000 });
   const items = q.data?.items ?? [];
   const known = items.some((i) => String(i.id) === value);
   const multi = new Set(items.map((i) => i.legal_entity)).size > 1;
   const groups = f.ref === "pay_tariff" ? [...new Set(items.map((i) => i.group ?? ""))] : null;       // тарифы оплаты показываем по группам
   const option = (i: (typeof items)[number]) => <option key={i.id} value={i.id}>{i.label}{multi && i.legal_entity ? ` · ${i.legal_entity}` : ""}</option>;
   return (
-    <select className="input" value={value} disabled={disabled} aria-invalid={!!error} onChange={(e) => onChange(e.target.value)}>
+    <select className="input" value={value} disabled={disabled} aria-invalid={!!error} onChange={(e) => {
+      onChange(e.target.value);
+      const fill = items.find((i) => String(i.id) === e.target.value)?.fill;
+      if (fill && onFill) onFill(fill);
+    }}>
       <option value="">{q.isLoading ? "Загрузка…" : f.ref === "pay_tariff" ? "Из карточки сотрудника" : f.required ? "Выберите…" : "—"}</option>
       {value && !known && !q.isLoading && <option value={value}>{row?.[f.name + "_label"] || "Выбрано ранее"}</option>}
       {groups ? groups.map((g) => <optgroup key={g} label={g}>{items.filter((i) => (i.group ?? "") === g).map(option)}</optgroup>) : items.map(option)}
@@ -245,7 +250,8 @@ export function RecordModal({ meta, row, onClose, onSaved, defaults, hide }: { m
   const form = useForm<Values>(initialValues(meta, row, entityId, defaults));
   const { values, set, errors, formError, fail, clear } = form;
   const needsEntity = meta.scope === "entity" && !meta.entity_from;
-  const optEntity = meta.scope !== "entity" ? null : editing ? row!.legal_entity_id ?? null : needsEntity ? (values.legal_entity_id ? Number(values.legal_entity_id) : null) : entityId;
+  const moving = editing && !!meta.movable && needsEntity;
+  const optEntity = meta.scope !== "entity" ? null : moving ? (values.legal_entity_id ? Number(values.legal_entity_id) : null) : editing ? row!.legal_entity_id ?? null : needsEntity ? (values.legal_entity_id ? Number(values.legal_entity_id) : null) : entityId;
 
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -263,7 +269,7 @@ export function RecordModal({ meta, row, onClose, onSaved, defaults, hide }: { m
         const raw = values[f.name];
         body[f.name] = f.kind === "datetime" && raw ? new Date(raw).toISOString() : raw;
       }
-      if (!editing && needsEntity) body.legal_entity_id = values.legal_entity_id;
+      if ((!editing || moving) && needsEntity) body.legal_entity_id = values.legal_entity_id;
       if (editing) return patch(`/${meta.key}/${row!.id}`, body);
       const res = await post<{ id: number; warnings?: string[] }>(`/${meta.key}`, body);
       if (photos && pics.length) {
@@ -289,7 +295,8 @@ export function RecordModal({ meta, row, onClose, onSaved, defaults, hide }: { m
     const label = f.required ? <>{f.label} <span style={{ color: "var(--error)" }} aria-hidden>*</span></> : f.label;
     const hint = editing && f.locked ? "После добавления не меняется" : f.hint;
     let input;
-    if (f.kind === "ref") input = <RefSelect f={f} value={values[f.name]} onChange={(v) => set(f.name, v)} entityId={optEntity} row={row} error={err} disabled={disabled} />;
+    if (f.kind === "ref") input = <RefSelect f={f} value={values[f.name]} onChange={(v) => set(f.name, v)} entityId={optEntity} row={row} error={err} disabled={disabled}
+      onFill={(fill) => { for (const [k, v] of Object.entries(fill)) if (v !== null && v !== undefined && !values[k] && meta.fields.some((x) => x.name === k)) set(k, String(v)); }} />;
     else if (f.kind === "enum") input = (
       <select className="input" value={values[f.name]} disabled={disabled} aria-invalid={!!err} onChange={(e) => set(f.name, e.target.value)}>
         {!f.required && <option value="">—</option>}
@@ -361,8 +368,9 @@ export function RecordModal({ meta, row, onClose, onSaved, defaults, hide }: { m
         {editing && row!.archived && <Alert tone="warning">Запись в архиве{row!.archive_reason ? `: ${row!.archive_reason}` : ""}. Чтобы её править, верните её из архива.</Alert>}
         <div className="form-grid">
           {needsEntity && (
-            <Field label="Юридическое лицо" error={errors.legal_entity_id} full={meta.entities.length <= 1}>
-              {editing ? <input className="input" value={row!.legal_entity ?? ""} disabled /> : (
+            <Field label="Юридическое лицо" error={errors.legal_entity_id} full={meta.entities.length <= 1}
+              hint={moving && String(row!.legal_entity_id) !== values.legal_entity_id ? "Запись перейдёт в выбранное юрлицо после сохранения" : undefined}>
+              {editing && !(moving && !readOnly) ? <input className="input" value={row!.legal_entity ?? ""} disabled /> : (
                 <select className="input" value={values.legal_entity_id} aria-invalid={!!errors.legal_entity_id} onChange={(e) => set("legal_entity_id", e.target.value)}>
                   <option value="">Выберите…</option>
                   {meta.entities.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}

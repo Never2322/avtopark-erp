@@ -2419,3 +2419,53 @@ html[data-theme="light"][data-tint="sand"] .login-bg::after { background: linear
 .chat-lightbox-bar { display: flex; align-items: center; gap: 10px; color: #fff; cursor: default; flex-wrap: wrap; justify-content: center; }
 .chat-lightbox-bar > span { max-width: 50vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 900px) { .chat-compose { gap: 4px; } .chat-tool { width: 34px; } .chat-photos, .chat-doc { max-width: 100%; } .chat-doc { min-width: 0; } }
+
+/* ---------- чат: голосовые сообщения ---------- */
+.voice { display: flex; align-items: center; gap: 10px; min-width: 230px; max-width: 320px; padding: 2px 0; }
+.voice-btn { width: 38px; height: 38px; border-radius: 50%; border: 0; flex: none; display: grid; place-items: center; cursor: pointer; color: #fff;
+  background: linear-gradient(135deg, rgb(var(--glow)), color-mix(in srgb, rgb(var(--glow)) 65%, #000)); box-shadow: 0 0 12px rgba(var(--glow), 0.45); }
+.voice.mine .voice-btn { background: rgba(255, 255, 255, 0.92); color: color-mix(in srgb, var(--mint) 80%, #000); box-shadow: none; }
+.voice-wave { flex: 1; height: 30px; display: flex; align-items: center; gap: 2px; cursor: pointer; }
+.voice-wave i { flex: 1; min-width: 2px; border-radius: 2px; background: currentColor; opacity: 0.3; transition: opacity 0.15s; }
+.voice-wave i.on { opacity: 1; }
+.voice-time { font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.8; min-width: 34px; text-align: right; }
+.chat-recording { align-items: center; }
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #ff3b4f; box-shadow: 0 0 10px #ff3b4f; animation: rec-blink 1s ease-in-out infinite; flex: none; }
+.rec-time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 40px; }
+.rec-bars { flex: 1; height: 26px; display: flex; align-items: center; gap: 3px; min-width: 60px; overflow: hidden; }
+.rec-bars i { flex: 1; min-width: 2px; height: 30%; border-radius: 2px; background: rgb(var(--glow)); animation: rec-bar 0.7s ease-in-out infinite alternate; }
+.rec-hint { white-space: nowrap; }
+@keyframes rec-blink { 50% { opacity: 0.25; } }
+@keyframes rec-bar { to { height: 95%; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot, .rec-bars i { animation: none; } .rec-bars i { height: 50%; } }
+@media (max-width: 600px) { .rec-hint { display: none; } .voice { min-width: 190px; } }
+
+/* ---------- чаты: профиль, аватары, телефоны, ограничения ---------- */
+.chat-ava { overflow: hidden; }
+.chat-ava img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chat-ava.lg { width: 76px; height: 76px; font-size: 24px; }
+.chat-me { border: 0; background: none; padding: 0; cursor: pointer; border-radius: 50%; display: grid; place-items: center; width: 34px; height: 34px; color: var(--text-2);
+  box-shadow: 0 0 0 2px rgba(var(--glow), 0.35); }
+.chat-me:hover { box-shadow: 0 0 0 2px rgba(var(--glow), 0.8), 0 0 12px rgba(var(--glow), 0.5); }
+.chat-need-phone { display: flex; align-items: center; gap: 8px; margin: 0 14px 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.chat-limited-note { display: flex; align-items: center; gap: 6px; margin: 0 14px 8px; }
+.chat-phone { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+.chat-phone:hover { color: var(--mint); }
+.chat-cant { gap: 8px; color: var(--text-2); font-size: 13px; padding: 14px; }
+.chat-person-phone { display: block; }
+.profile-ava-row { display: flex; align-items: center; gap: 16px; }
+.contacts-list { max-height: min(50vh, 420px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.contacts-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.contacts-row:hover { background: var(--hover); }
+
+/* ---------- главная: настройка быстрых действий ---------- */
+.link-btn { border: 0; background: none; color: var(--mint); font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 6px; }
+.link-btn:hover { background: var(--hover); }
+.quick-tune { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+.quick-tune-item { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.quick-tune-item:hover { border-color: color-mix(in srgb, rgb(var(--glow)) 50%, var(--border)); }
+.quick-tune-item.on { border-color: rgba(var(--glow), 0.8); background: rgba(var(--glow), 0.12); box-shadow: 0 0 12px rgba(var(--glow), 0.2); }
+.quick-tune-item svg { color: var(--mint); flex: none; }
+.quick-tune-n { margin-left: auto; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--mint); color: var(--mint-ink); flex: none; }

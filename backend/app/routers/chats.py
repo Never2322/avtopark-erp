@@ -7,6 +7,7 @@
 Свои сообщения автор может удалить: текст стирается, остаётся отметка «Сообщение удалено».
 К сообщению можно приложить до 10 файлов: фото показываются прямо в переписке, документы скачиваются. Файл видит только участник чата.
 """
+import re
 import urllib.parse
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
@@ -17,9 +18,11 @@ from sqlalchemy.orm import Session
 from app.common import fail, utcnow
 from app.db import get_db
 from app.deps import Principal, current
-from app.models import Chat, ChatAttachment, ChatMember, ChatMessage, Employee, StoredFile, User
+from app.models import (AppSetting, Chat, ChatAttachment, ChatContact, ChatMember, ChatMessage, ChatProfile, Employee, Role, StoredFile, User,
+                        UserRole)
+from app.permissions import CHAT_LIMITED_ROLES
 from app.services import files as filesvc
-from app.services.people import user_names
+from app.services.people import user_names as base_names
 
 router = APIRouter(prefix="/chats", tags=["Чаты"])
 
@@ -47,6 +50,71 @@ class MessageIn(BaseModel):
 
 class ReadIn(BaseModel):
     last_id: int
+
+
+# ---------------------------------------------------------------- профиль, ограничения, имена
+
+PHONE_DIGITS = re.compile(r"\d")
+
+
+def user_names(db: Session, ids) -> dict[int, str]:
+    """Имена в чатах: как человек назвал себя в профиле чата, иначе имя из карточки сотрудника или пользователя."""
+    ids = {i for i in ids if i}
+    out = base_names(db, ids)
+    if ids:
+        for pr in db.scalars(select(ChatProfile).where(ChatProfile.user_id.in_(ids), ChatProfile.display_name != "")):
+            out[pr.user_id] = pr.display_name
+    return out
+
+
+def profiles(db: Session, ids) -> dict[int, dict]:
+    """Телефон и аватар: телефон из профиля чата, а если его нет — из карточки сотрудника."""
+    ids = {i for i in ids if i}
+    if not ids:
+        return {}
+    out = {u: {"phone": "", "avatar": False} for u in ids}
+    for e in db.scalars(select(Employee).where(Employee.user_id.in_(ids))):
+        if e.phone:
+            out[e.user_id]["phone"] = e.phone
+    for pr in db.scalars(select(ChatProfile).where(ChatProfile.user_id.in_(ids))):
+        if pr.phone:
+            out[pr.user_id]["phone"] = pr.phone
+        out[pr.user_id]["avatar"] = pr.avatar_file_id is not None
+    return out
+
+
+def limited_users(db: Session, ids) -> set[int]:
+    """Кто из людей пишет в чатах только тем, кого выбрал администратор (роль «Генеральный директор»)."""
+    ids = {i for i in ids if i}
+    if not ids:
+        return set()
+    return set(db.scalars(select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
+                          .where(UserRole.user_id.in_(ids), Role.code.in_(CHAT_LIMITED_ROLES))))
+
+
+def allowed_for(db: Session, uid: int) -> set[int]:
+    return set(db.scalars(select(ChatContact.allowed_user_id).where(ChatContact.user_id == uid)))
+
+
+def can_talk(db: Session, a: int, b: int) -> bool:
+    """Можно ли этим двоим переписываться: если кто-то из них с ограничением, второй должен быть в его списке."""
+    lim = limited_users(db, {a, b})
+    return all(b in allowed_for(db, a) if x == a else a in allowed_for(db, b) for x in lim)
+
+
+def check_send(db: Session, p: Principal, chat: Chat, field: str) -> None:
+    """Перед отправкой: собеседник не отключён, человек с ограничением пишет только разрешённым, у отправителя есть телефон."""
+    others = [u for u in members_of(db, [chat.id])[chat.id] if u != p.id]
+    if not chat.is_group and not active_users(db, set(others)):
+        raise fail(422, "inactive", "Этот пользователь отключён — написать ему нельзя", field)
+    if p.id in limited_users(db, {p.id}):
+        allowed = allowed_for(db, p.id)
+        if any(u not in allowed for u in others):
+            raise fail(403, "chat_limited", "Вам можно писать только тем, кого выбрал администратор", field)
+    elif not chat.is_group and others and not can_talk(db, p.id, others[0]):
+        raise fail(403, "chat_limited", "Этому человеку написать нельзя", field)
+    if not profiles(db, {p.id}).get(p.id, {}).get("phone"):
+        raise fail(422, "phone_required", "Укажите свой номер телефона в профиле чата — без него сообщения не отправляются", "phone")
 
 
 # ---------------------------------------------------------------- общее
@@ -89,12 +157,13 @@ def files_of(db: Session, message_ids) -> dict[int, list[dict]]:
     if not ids:
         return out
     rows = db.execute(select(ChatAttachment.message_id, StoredFile.id, StoredFile.original_name, StoredFile.size_bytes, StoredFile.content_type,
-                             StoredFile.width, StoredFile.height)
+                             StoredFile.width, StoredFile.height, ChatAttachment.kind, ChatAttachment.duration_ms)
                       .join(StoredFile, StoredFile.id == ChatAttachment.file_id)
                       .where(ChatAttachment.message_id.in_(ids)).order_by(ChatAttachment.message_id, ChatAttachment.position))
-    for mid, fid, name, size, ctype, w, h in rows:
-        out.setdefault(mid, []).append({"id": fid, "name": name, "size": size, "type": ctype, "image": ctype in filesvc.IMAGE_TYPES,
-                                        "width": w, "height": h})
+    for mid, fid, name, size, ctype, w, h, kind, dur in rows:
+        voice = kind == "voice"
+        out.setdefault(mid, []).append({"id": fid, "name": name, "size": size, "type": ctype, "image": ctype in filesvc.IMAGE_TYPES and not voice,
+                                        "width": w, "height": h, "voice": voice, "duration_ms": dur})
     return out
 
 
@@ -139,11 +208,14 @@ def my_chats(p: Principal = Depends(current), db: Session = Depends(get_db)):
     names = user_names(db, {u for us in members.values() for u in us} | {m.author_id for m in last.values()})
     files = files_of(db, [m.id for m in last.values()])
     unread = unread_by_chat(db, p.id)
+    prof = profiles(db, {u for us in members.values() for u in us})
+    other_of = {c.id: next((u for u in members[c.id] if u != p.id), None) for c in chats if not c.is_group}
     items = []
     for c in chats:
         lm = last.get(c.id)
         items.append({"id": c.id, "is_group": c.is_group, "title": title_of(c, members[c.id], p.id, names),
                       "members": len(members[c.id]), "unread": unread.get(c.id, 0),
+                      "avatar_user_id": other_of.get(c.id) if other_of.get(c.id) and prof.get(other_of[c.id], {}).get("avatar") else None,
                       "last": message_out(lm, p.id, names, files) if lm else None,
                       "updated_at": (c.last_message_at or c.created_at).isoformat()})
     return {"items": items, "unread": sum(unread.values())}
@@ -159,9 +231,16 @@ def unread(p: Principal = Depends(current), db: Session = Depends(get_db)):
 def people(q: str = "", p: Principal = Depends(current), db: Session = Depends(get_db)):
     """Кому можно написать: все активные пользователи, кроме себя."""
     ids = set(db.scalars(select(User.id).where(User.is_active.is_(True), User.id != p.id)))
+    lim = limited_users(db, ids | {p.id})
+    if p.id in lim:
+        ids &= allowed_for(db, p.id)                      # с ограничением — только те, кого выбрал администратор
+    else:
+        ids = {u for u in ids if u not in lim or p.id in allowed_for(db, u)}
     names = user_names(db, ids)
+    prof = profiles(db, ids)
     position = {e.user_id: e.position for e in db.scalars(select(Employee).where(Employee.user_id.in_(ids), Employee.archived_at.is_(None)))} if ids else {}
-    rows = [{"user_id": u, "name": names.get(u, ""), "position": position.get(u) or ""} for u in ids]
+    rows = [{"user_id": u, "name": names.get(u, ""), "position": position.get(u) or "", "phone": prof.get(u, {}).get("phone", ""),
+             "avatar": prof.get(u, {}).get("avatar", False)} for u in ids]
     needle = q.strip().lower()
     if needle:
         rows = [r for r in rows if needle in r["name"].lower() or needle in r["position"].lower()]
@@ -178,6 +257,8 @@ def open_direct(body: DirectIn, p: Principal = Depends(current), db: Session = D
         raise fail(422, "self", "Нельзя написать самому себе", "user_id")
     if not active_users(db, {body.user_id}):
         raise fail(422, "no_user", "Такого пользователя нет или он отключён", "user_id")
+    if not can_talk(db, p.id, body.user_id):
+        raise fail(403, "chat_limited", "Этому человеку написать нельзя", "user_id")
     key = f"{min(p.id, body.user_id)}:{max(p.id, body.user_id)}"
     chat = db.scalar(select(Chat).where(Chat.direct_key == key))
     if not chat:
@@ -195,12 +276,151 @@ def create_group(body: GroupIn, p: Principal = Depends(current), db: Session = D
     others = active_users(db, set(body.user_ids) - {p.id})
     if not others:
         raise fail(422, "no_members", "Выберите хотя бы одного участника", "user_ids")
+    if any(not can_talk(db, p.id, u) for u in others):
+        raise fail(403, "chat_limited", "В чат можно позвать только тех, кому вам можно писать", "user_ids")
     chat = Chat(is_group=True, title=title, created_by_id=p.id)
     db.add(chat)
     db.flush()
     db.add_all([ChatMember(chat_id=chat.id, user_id=u) for u in [p.id, *sorted(others)]])
     db.commit()
     return {"id": chat.id}
+
+
+# ---------------------------------------------------------------- профиль в чатах
+
+class ProfileIn(BaseModel):
+    display_name: str = ""
+    phone: str = ""
+
+
+def profile_out(db: Session, uid: int) -> dict:
+    pr = db.get(ChatProfile, uid)
+    base = base_names(db, {uid}).get(uid, "")
+    info = profiles(db, {uid}).get(uid, {})
+    return {"user_id": uid, "display_name": pr.display_name if pr else "", "default_name": base, "name": (pr.display_name if pr and pr.display_name else base),
+            "phone": info.get("phone", ""), "avatar": info.get("avatar", False), "limited": uid in limited_users(db, {uid})}
+
+
+@router.get("/me/profile")
+def my_profile(p: Principal = Depends(current), db: Session = Depends(get_db)):
+    return profile_out(db, p.id)
+
+
+@router.put("/me/profile")
+def save_profile(body: ProfileIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Имя в чатах (пусто — как в карточке) и телефон (обязателен: 10–15 цифр)."""
+    name = " ".join((body.display_name or "").split())
+    if name and len(name) < 2:
+        raise fail(422, "too_short", "Имя — хотя бы 2 буквы", "display_name")
+    if len(name) > 80:
+        raise fail(422, "too_long", "Не длиннее 80 знаков", "display_name")
+    phone = " ".join((body.phone or "").split())
+    digits = len(PHONE_DIGITS.findall(phone))
+    if not phone:
+        raise fail(422, "required", "Укажите номер телефона", "phone")
+    if digits < 10 or digits > 15 or not re.fullmatch(r"[\d\s()+\-]+", phone) or len(phone) > 40:
+        raise fail(422, "bad_phone", "Номер телефона: 10–15 цифр, например +7 913 123-45-67", "phone")
+    pr = db.get(ChatProfile, p.id) or ChatProfile(user_id=p.id)
+    pr.display_name, pr.phone = name, phone
+    db.add(pr)
+    db.commit()
+    return profile_out(db, p.id)
+
+
+@router.post("/me/avatar")
+def upload_avatar(file: UploadFile = File(...), p: Principal = Depends(current), db: Session = Depends(get_db)):
+    f = filesvc.prepare(file.filename, file.file.read(filesvc.MAX_FILE_BYTES + 1), images_only=True)
+    sf = StoredFile(sha256=f.sha256, size_bytes=len(f.data), content_type=f.content_type, original_name=f.name, width=f.width, height=f.height,
+                    data=f.data, thumb=f.thumb, uploaded_by_id=p.id)
+    db.add(sf)
+    db.flush()
+    pr = db.get(ChatProfile, p.id) or ChatProfile(user_id=p.id)
+    pr.avatar_file_id = sf.id
+    db.add(pr)
+    db.commit()
+    return profile_out(db, p.id)
+
+
+@router.delete("/me/avatar")
+def remove_avatar(p: Principal = Depends(current), db: Session = Depends(get_db)):
+    pr = db.get(ChatProfile, p.id)
+    if pr and pr.avatar_file_id:
+        pr.avatar_file_id = None
+        db.commit()
+    return profile_out(db, p.id)
+
+
+@router.get("/avatar/{user_id}")
+def avatar(user_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Аватар человека (уменьшенный). Видят все, кто вошёл: это как фото в мессенджере."""
+    pr = db.get(ChatProfile, user_id)
+    sf = db.get(StoredFile, pr.avatar_file_id) if pr and pr.avatar_file_id else None
+    if sf is None:
+        raise fail(404, "not_found", "Аватара нет")
+    return Response(content=sf.thumb or sf.data, media_type="image/jpeg" if sf.thumb else sf.content_type,
+                    headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+# ---------------------------------------------------------------- кому может писать человек с ограничением (выбирает администратор)
+
+class ContactsIn(BaseModel):
+    user_ids: list[int] = Field(default_factory=list)
+
+
+def need_users_manage(p: Principal) -> None:
+    if not p.is_global("users.manage"):
+        raise fail(403, "forbidden", "Список выбирает администратор")
+
+
+@router.get("/limits/{user_id}")
+def get_limits(user_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    need_users_manage(p)
+    ids = set(db.scalars(select(User.id).where(User.is_active.is_(True), User.id != user_id)))
+    names = user_names(db, ids)
+    allowed = allowed_for(db, user_id)
+    return {"limited": user_id in limited_users(db, {user_id}), "allowed": sorted(allowed),
+            "people": sorted(({"user_id": u, "name": names.get(u, "")} for u in ids), key=lambda r: r["name"].lower())}
+
+
+@router.put("/limits/{user_id}")
+def set_limits(user_id: int, body: ContactsIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    need_users_manage(p)
+    if db.get(User, user_id) is None:
+        raise fail(404, "not_found", "Пользователь не найден")
+    want = active_users(db, set(body.user_ids) - {user_id})
+    db.query(ChatContact).filter(ChatContact.user_id == user_id).delete()
+    db.add_all(ChatContact(user_id=user_id, allowed_user_id=u) for u in sorted(want))
+    from app import audit
+    audit.log(db, p, "chat.limits", "user", user_id, None, allowed=sorted(want))
+    db.commit()
+    return {"allowed": sorted(want)}
+
+
+# ---------------------------------------------------------------- быстрые действия на главной (у каждого свои)
+
+QUICK_KEY = "quick:{}"
+
+
+class QuickIn(BaseModel):
+    items: list[str] = Field(default_factory=list, max_length=40)
+
+
+@router.get("/me/quick-actions")
+def get_quick(p: Principal = Depends(current), db: Session = Depends(get_db)):
+    row = db.get(AppSetting, QUICK_KEY.format(p.id))
+    return {"items": (row.value or {}).get("items") if row else None}
+
+
+@router.put("/me/quick-actions")
+def set_quick(body: QuickIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    items = [i[:40] for i in dict.fromkeys(body.items) if re.fullmatch(r"[a-z0-9_-]{1,40}", i)]
+    row = db.get(AppSetting, QUICK_KEY.format(p.id))
+    if row:
+        row.value, row.updated_by_id = {"items": items}, p.id
+    else:
+        db.add(AppSetting(key=QUICK_KEY.format(p.id), value={"items": items}, updated_by_id=p.id))
+    db.commit()
+    return {"items": items}
 
 
 # ---------------------------------------------------------------- один чат
@@ -210,8 +430,18 @@ def chat_head(chat_id: int, p: Principal = Depends(current), db: Session = Depen
     chat, _ = membership(db, p, chat_id)
     members = members_of(db, [chat.id])[chat.id]
     names = user_names(db, set(members))
-    return {"id": chat.id, "is_group": chat.is_group, "title": title_of(chat, members, p.id, names),
-            "members": [{"user_id": u, "name": names.get(u, ""), "me": u == p.id} for u in members]}
+    prof = profiles(db, set(members))
+    others = [u for u in members if u != p.id]
+    can_write = True
+    try:
+        check_send(db, p, chat, "text")
+    except Exception as e:                                # покажем странице, почему написать нельзя (кроме отсутствия телефона)
+        can_write = getattr(e, "detail", {}).get("code") == "phone_required"
+    return {"id": chat.id, "is_group": chat.is_group, "title": title_of(chat, members, p.id, names), "can_write": can_write,
+            "avatar_user_id": others[0] if not chat.is_group and others and prof.get(others[0], {}).get("avatar") else None,
+            "phone": prof.get(others[0], {}).get("phone", "") if not chat.is_group and others else "",
+            "members": [{"user_id": u, "name": names.get(u, ""), "me": u == p.id, "phone": prof.get(u, {}).get("phone", ""),
+                         "avatar": prof.get(u, {}).get("avatar", False)} for u in members]}
 
 
 @router.get("/{chat_id}/messages")
@@ -240,10 +470,7 @@ def messages(chat_id: int, after_id: int = 0, before_id: int | None = None, p: P
 def send(chat_id: int, body: MessageIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
     chat, me = membership(db, p, chat_id)
     text = clean(body.text, MESSAGE_MAX, "сообщение", "text")
-    if not chat.is_group:
-        others = [u for u in members_of(db, [chat.id])[chat.id] if u != p.id]
-        if not active_users(db, set(others)):
-            raise fail(422, "inactive", "Этот пользователь отключён — написать ему нельзя", "text")
+    check_send(db, p, chat, "text")
     m = ChatMessage(chat_id=chat.id, author_id=p.id, text=text)
     db.add(m)
     db.flush()
@@ -267,10 +494,7 @@ def send_with_files(chat_id: int, text: str = Form(default=""), files: list[Uplo
     caption = (text or "").strip()
     if len(caption) > MESSAGE_MAX:
         raise fail(422, "too_long", f"Не длиннее {MESSAGE_MAX} знаков", "text")
-    if not chat.is_group:
-        others = [u for u in members_of(db, [chat.id])[chat.id] if u != p.id]
-        if not active_users(db, set(others)):
-            raise fail(422, "inactive", "Этот пользователь отключён — написать ему нельзя", "text")
+    check_send(db, p, chat, "text")
     prepared = [filesvc.prepare_chat(u.filename, u.file.read(filesvc.MAX_FILE_BYTES + 1)) for u in uploads]
     if sum(len(f.data) for f in prepared) > filesvc.CHAT_MAX_TOTAL:
         raise fail(422, "files_too_big", f"Все файлы вместе больше {filesvc.CHAT_MAX_TOTAL // (1024 * 1024)} МБ: отправьте их в несколько сообщений", "files")
@@ -290,16 +514,39 @@ def send_with_files(chat_id: int, text: str = Form(default=""), files: list[Uplo
     return message_out(m, p.id, user_names(db, {p.id}), files_of(db, [m.id]))
 
 
+@router.post("/{chat_id}/messages/voice", status_code=201)
+def send_voice(chat_id: int, voice: UploadFile = File(...), duration_ms: int = Form(default=0),
+               p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Голосовое сообщение: запись с микрофона из браузера (WebM, Ogg или MP4), до 10 минут."""
+    chat, me = membership(db, p, chat_id)
+    check_send(db, p, chat, "voice")
+    f = filesvc.prepare_voice(voice.file.read(filesvc.VOICE_MAX_BYTES + 1))
+    dur = max(0, min(int(duration_ms or 0), filesvc.VOICE_MAX_SECONDS * 1000))
+    m = ChatMessage(chat_id=chat.id, author_id=p.id, text="")
+    db.add(m)
+    db.flush()
+    sf = StoredFile(sha256=f.sha256, size_bytes=len(f.data), content_type=f.content_type, original_name=f.name, data=f.data, uploaded_by_id=p.id)
+    db.add(sf)
+    db.flush()
+    db.add(ChatAttachment(message_id=m.id, file_id=sf.id, position=0, kind="voice", duration_ms=dur or None))
+    chat.last_message_at = utcnow()
+    me.last_read_id = m.id
+    db.commit()
+    db.refresh(m)
+    return message_out(m, p.id, user_names(db, {p.id}), files_of(db, [m.id]))
+
+
 @router.get("/{chat_id}/files/{file_id}")
 def get_file(chat_id: int, file_id: int, thumb: bool = False, download: bool = False, p: Principal = Depends(current), db: Session = Depends(get_db)):
     """Файл из сообщения. Только участнику чата; файл удалённого сообщения не отдаётся. Документы — только на скачивание."""
     chat, _ = membership(db, p, chat_id)
-    ok = db.scalar(select(ChatAttachment.id).join(ChatMessage, ChatMessage.id == ChatAttachment.message_id)
-                   .where(ChatAttachment.file_id == file_id, ChatMessage.chat_id == chat.id, ChatMessage.deleted_at.is_(None)))
-    if not ok:
+    att = db.scalar(select(ChatAttachment).join(ChatMessage, ChatMessage.id == ChatAttachment.message_id)
+                    .where(ChatAttachment.file_id == file_id, ChatMessage.chat_id == chat.id, ChatMessage.deleted_at.is_(None)))
+    if not att:
         raise fail(404, "not_found", "Файл не найден")
     sf = db.get(StoredFile, file_id)
-    viewable = sf.content_type in filesvc.ALLOWED_TYPES          # фото и PDF проверены по содержимому — их можно открыть в браузере
+    # фото и PDF проверены по содержимому, голосовые — тоже: их можно открыть и проиграть в браузере; остальное — только скачать
+    viewable = sf.content_type in filesvc.ALLOWED_TYPES or (att.kind == "voice" and sf.content_type in filesvc.VOICE_TYPES)
     if thumb and sf.thumb:
         data, ctype = sf.thumb, "image/jpeg"
     else:

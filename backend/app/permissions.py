@@ -147,6 +147,8 @@ ROLES: list[tuple[str, str, str]] = [
     ("accountant", "Бухгалтер", "Смотрит технику, путевые листы, сотрудников (финансы появятся в следующих очередях)"),
     ("employee", "Сотрудник", "Свой профиль и обращения"),
     ("loader", "Грузчик мусоровоза", "Своя машина и водитель, маршрут на день, тоннаж машины, замечания по маршруту, выход на работу"),
+    ("gen_director", "Генеральный директор",
+     "Видит всё, что исполнительный директор, кроме «Настроек»; ничего не меняет и не вносит; в чатах пишет только тем, кого выбрал администратор"),
 ]
 
 _REQ_STAFF = ["requests.view", "requests.create"]
@@ -299,3 +301,17 @@ ROLE_DEFAULTS["dispatcher"] += ["route_notes.view", "route_notes.resolve"]
 assert all(c in PERMISSION_CODES for codes in ROLE_DEFAULTS.values() for c in codes)
 # Меню (порядок и названия разделов одно на всю программу). Допущение: настраивают директор и администратор (у него есть всё).
 ROLE_DEFAULTS["director"] += ["menu.manage"]
+
+# Генеральный директор: только смотрит. Из прав исполнительного директора остаются просмотр, выгрузка в Excel и деньги в отчётах;
+# раздел «Настройки» (юрлица, справочники, пользователи, журнал действий) ему не нужен. Новая роль при первом запуске берёт права
+# у роли «Директор» в базе (как её настроил администратор), см. bootstrap; дальше её правят в «Ролях и правах».
+READ_ACTIONS = {"view", "view_own", "view_sensitive", "view_passport", "export", "money", "read_own"}
+SETTINGS_VIEWS = {"legal_entities.view", "counterparties.view", "tariffs.view", "constants.view", "audit.view", "users.view"}
+CHAT_LIMITED_ROLES = {"gen_director"}           # кому в чатах можно писать только тем, кого выбрал администратор
+
+
+def read_only(codes) -> list[str]:
+    return sorted({c for c in codes if c.split(".", 1)[-1] in READ_ACTIONS and c not in SETTINGS_VIEWS})
+
+
+ROLE_DEFAULTS["gen_director"] = read_only(ROLE_DEFAULTS["director"])

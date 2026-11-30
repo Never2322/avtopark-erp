@@ -331,3 +331,42 @@ def test_registry_meta_and_list_columns(make_client, world):
     ch = dr.patch(f"/route_plan/{pid}", {"kind": "date", "on_date": TODAY.isoformat()})
     assert ch.status_code == 200, ch.text
     assert ch.json()["when"].startswith(TODAY.strftime("%d.%m.%Y")) and not any(ch.json()[k] for k in WEEKDAY_FIELDS)
+
+
+def test_route_bound_truck_and_moving_to_another_entity(world, make_client):
+    admin = make_client("admin")
+    va = waste("М100АА54", world.A)
+    vb = waste("М200ВВ54", world.B)
+    r = route(admin, "Перенос-1", "Ленина", entity=world.A, vehicle_id=va)
+    assert r.status_code == 201, r.text
+    rid = r.json()["id"]
+    assert r.json()["vehicle_id"] == va
+    # в выборе маршрута для расписания маршрут подсказывает свой мусоровоз
+    opt = next(o for o in admin.get("/options/route").json()["items"] if o["id"] == rid)
+    assert opt["fill"] == {"vehicle_id": va}
+    # машина из другого юрлица к маршруту не привязывается
+    assert admin.patch(f"/garbage_routes/{rid}", {"name": "Перенос-1", "vehicle_id": vb}).status_code == 422
+    pid = plan(admin, rid, va, kind="weekly", mon=True).json()["id"]
+    # директору «Альфы» в «Бету» нельзя: там у него нет прав
+    d = make_client("dir_a")
+    bad = d.patch(f"/garbage_routes/{rid}", {"name": "Перенос-1", "vehicle_id": "", "legal_entity_id": world.B})
+    assert bad.status_code == 422 and "legal_entity_id" in bad.json()["fields"]
+    # переносим маршрут в «Бету» вместе с её машиной; расписание на машине «Альфы» остаётся и об этом предупреждают
+    m = admin.patch(f"/garbage_routes/{rid}", {"name": "Перенос-1", "vehicle_id": vb, "legal_entity_id": world.B})
+    assert m.status_code == 200, m.text
+    assert m.json()["legal_entity_id"] == world.B and m.json()["vehicle_id"] == vb
+    assert any("прежнего юрлица" in w for w in m.json()["warnings"])
+    assert rid in [x["id"] for x in make_client("dir_b").get("/garbage_routes").json()["items"]]
+    assert rid not in [x["id"] for x in d.get("/garbage_routes").json()["items"]]
+    # второй маршрут: сначала машину перенесли в «Бету», потом маршрут — его расписание переезжает вместе с ним
+    r2 = route(admin, "Перенос-2", "Мира", entity=world.A).json()["id"]
+    p2 = plan(admin, r2, va, kind="weekly", tue=True).json()["id"]
+    with session_factory()() as db:
+        db.get(Vehicle, va).legal_entity_id = world.B
+        db.commit()
+    m2 = admin.patch(f"/garbage_routes/{r2}", {"name": "Перенос-2", "legal_entity_id": world.B})
+    assert m2.status_code == 200 and m2.json()["warnings"] == []
+    from app.models import RoutePlan
+    with session_factory()() as db:
+        assert db.get(RoutePlan, p2).legal_entity_id == world.B
+        assert db.get(RoutePlan, pid).legal_entity_id == world.A          # у первого маршрута запись так и осталась на машине «Альфы» (о ней предупредили)

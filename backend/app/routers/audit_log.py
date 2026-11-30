@@ -34,6 +34,7 @@ ACTIONS = {
     "vehicle.restore": "Техника возвращена", "vehicle.status": "Сменён статус техники", "vehicle.assign": "Водитель закреплён",
     "vehicle.unassign": "Закрепление снято", "vehicle.export": "Выгрузка списка техники",
     "vehicle.move": "Техника перенесена в другое юрлицо",
+    "chat.limits": "Чаты: выбрано, кому может писать",
     "reading.create": "Введено показание", "reading.correct": "Показание исправлено", "reading.review": "Показание проверено", "readings.import": "Загрузка показаний из файла", "weigh_tickets.import": "Загрузка тоннажа из файла", "loaders.assign": "Грузчик закреплён за мусоровозом", "loaders.unassign": "Грузчик снят с мусоровоза", "loaders.vehicle": "Машина добавлена в бригады или убрана", "route_notes.create": "Замечание грузчика по маршруту", "route_notes.resolve": "Замечание грузчика разобрано", "menu.save": "Меню настроено", "bill.budget": "Бюджет на счета за месяц", "garbage.rate": "Ставка за тонну на день", "garbage.crew": "Экипаж мусоровоза на день", "menu.reset": "Меню возвращено как было",
     "request.create": "Создано обращение", "request.update": "Изменено обращение", "request.transition": "Смена статуса обращения",
     "request.comment": "Комментарий к обращению",

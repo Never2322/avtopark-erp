@@ -6,6 +6,12 @@ from app.db import session_factory
 from app.models import User
 
 
+def phone(*clients):
+    """Телефон в профиле чата обязателен для отправки: заполняем его участникам теста."""
+    for i, c in enumerate(clients):
+        assert c.call("PUT", "/chats/me/profile", json={"phone": f"+7 913 000-00-{10 + i:02d}"}).status_code == 200
+
+
 def uid(login: str) -> int:
     with session_factory()() as db:
         return db.scalar(select(User.id).where(User.login == login))
@@ -13,6 +19,7 @@ def uid(login: str) -> int:
 
 def test_anyone_can_write_to_anyone(world, make_client):
     drv, boss = make_client("drv1"), make_client("dir_b")           # водитель одного юрлица и директор другого
+    phone(drv, boss)
     names = [x["name"] for x in drv.get("/chats/people").json()["items"]]
     assert "Первый Тест" not in names and "Dir_b" in names           # себя в списке нет, людей другого юрлица видно
     r = drv.post("/chats/direct", {"user_id": uid("dir_b")})
@@ -59,11 +66,13 @@ def test_anyone_can_write_to_anyone(world, make_client):
 
 def test_group_chat(world, make_client):
     d = make_client("dir_a")
+    phone(d)
     assert d.post("/chats/group", {"title": "", "user_ids": [uid("drv1")]}).status_code == 422
     assert d.post("/chats/group", {"title": "Ремонт", "user_ids": []}).status_code == 422
     cid = d.post("/chats/group", {"title": "Ремонт", "user_ids": [uid("drv1"), uid("mech_a")]}).json()["id"]
     d.post(f"/chats/{cid}/messages", {"text": "Завтра всех на ТО"})
     drv, mech, disp = make_client("drv1"), make_client("mech_a"), make_client("disp_a")
+    phone(drv, mech, disp)
     assert drv.get("/chats").json()["items"][0]["title"] == "Ремонт" and mech.get("/chats/unread").json()["unread"] == 1
     assert disp.get(f"/chats/{cid}").status_code == 404
     assert drv.post(f"/chats/{cid}/members", {"user_ids": [uid("disp_a")]}).json()["added"] == 1
@@ -78,6 +87,7 @@ def test_group_chat(world, make_client):
 def test_files_and_photos_in_chat(world, make_client):
     from tests.test_dossier import png
     drv, boss, other = make_client("drv1"), make_client("dir_b"), make_client("drv2")
+    phone(drv, boss)
     cid = drv.post("/chats/direct", {"user_id": uid("dir_b")}).json()["id"]
     files = [("files", ("фото.png", png(), "image/png")), ("files", ("акт.docx", b"PK\x03\x04 docx", "application/octet-stream"))]
     r = drv.call("POST", f"/chats/{cid}/messages/files", data={"text": "Вот акт и фото"}, files=files)
@@ -106,3 +116,62 @@ def test_files_and_photos_in_chat(world, make_client):
     assert drv.call("DELETE", f"/chats/{cid}/messages/{m['id']}").status_code == 200
     assert boss.get(f"/chats/{cid}/files/{photo['id']}").status_code == 404
     assert boss.get(f"/chats/{cid}/messages").json()["items"][0]["files"] == []
+
+
+def test_voice_messages(world, make_client):
+    drv, boss, other = make_client("drv1"), make_client("dir_b"), make_client("drv2")
+    phone(drv, boss)
+    cid = drv.post("/chats/direct", {"user_id": uid("dir_b")}).json()["id"]
+    webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 300                       # начало записи WebM из браузера
+    r = drv.call("POST", f"/chats/{cid}/messages/voice", data={"duration_ms": "12400"}, files={"voice": ("voice.webm", webm, "audio/webm")})
+    assert r.status_code == 201, r.text
+    f = r.json()["files"][0]
+    assert f["voice"] is True and f["image"] is False and f["duration_ms"] == 12400 and f["type"] == "audio/webm"
+    # собеседник слушает прямо в браузере (не скачивание), чужой — нет
+    a = boss.get(f"/chats/{cid}/files/{f['id']}")
+    assert a.status_code == 200 and a.headers["content-type"] == "audio/webm" and a.headers["content-disposition"].startswith("inline")
+    assert other.get(f"/chats/{cid}/files/{f['id']}").status_code == 404
+    assert boss.get("/chats").json()["items"][0]["last"]["files"][0]["voice"] is True
+    # не запись голоса — нельзя
+    fake = drv.call("POST", f"/chats/{cid}/messages/voice", files={"voice": ("voice.webm", b"<html>hi</html>", "audio/webm")})
+    assert fake.status_code == 422
+
+
+def test_profile_name_phone_avatar(world, make_client):
+    from tests.test_dossier import png
+    drv, boss = make_client("drv1"), make_client("dir_b")
+    me = uid("drv1")
+    cid = drv.post("/chats/direct", {"user_id": uid("dir_b")}).json()["id"]
+    # без телефона не отправить
+    r = drv.post(f"/chats/{cid}/messages", {"text": "привет"})
+    assert r.status_code == 422 and r.json()["code"] == "phone_required"
+    assert drv.call("PUT", "/chats/me/profile", json={"display_name": "Антон с КАМАЗа", "phone": ""}).status_code == 422
+    assert drv.call("PUT", "/chats/me/profile", json={"display_name": "Антон", "phone": "12345"}).status_code == 422
+    ok = drv.call("PUT", "/chats/me/profile", json={"display_name": "Антон с КАМАЗа", "phone": "+7 913 123-45-67"})
+    assert ok.status_code == 200 and ok.json()["name"] == "Антон с КАМАЗа"
+    assert drv.post(f"/chats/{cid}/messages", {"text": "привет"}).status_code == 201
+    # собеседник видит новое имя и телефон
+    assert boss.get("/chats").json()["items"][0]["title"] == "Антон с КАМАЗа"
+    head = boss.get(f"/chats/{cid}").json()
+    assert head["phone"] == "+7 913 123-45-67" and head["can_write"] is True
+    # аватар
+    a = drv.call("POST", "/chats/me/avatar", files={"file": ("me.png", png(), "image/png")})
+    assert a.status_code == 200 and a.json()["avatar"] is True
+    assert boss.get(f"/chats/avatar/{me}").status_code == 200
+    assert boss.get("/chats").json()["items"][0]["avatar_user_id"] == me
+    assert drv.call("DELETE", "/chats/me/avatar").json()["avatar"] is False
+    assert boss.get(f"/chats/avatar/{me}").status_code == 404
+    # телефон из карточки сотрудника засчитывается без профиля
+    from app.models import Employee
+    with session_factory()() as db:
+        db.get(Employee, world.d2).phone = "+7 999 111-22-33"
+        db.commit()
+    assert make_client("drv2").get("/chats/me/profile").json()["phone"] == "+7 999 111-22-33"
+
+
+def test_quick_actions_are_personal(world, make_client):
+    d, m = make_client("dir_a"), make_client("mech_a")
+    assert d.get("/chats/me/quick-actions").json()["items"] is None              # пока не выбирал — стоят кнопки по умолчанию
+    assert d.call("PUT", "/chats/me/quick-actions", json={"items": ["chats", "bill", "chats", "BAD!"]}).json()["items"] == ["chats", "bill"]
+    assert d.get("/chats/me/quick-actions").json()["items"] == ["chats", "bill"]
+    assert m.get("/chats/me/quick-actions").json()["items"] is None

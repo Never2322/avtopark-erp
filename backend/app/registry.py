@@ -110,6 +110,8 @@ class R:
     before_void: Callable | None = None   # before_void(db, obj): можно ли убрать запись в архив; иначе Invalid
     after_save: Callable | None = None    # after_save(db, p, obj, creating) -> [текст] | None: связанные записи; до сохранения в базе (commit), ошибка отменяет всё
     photos: tuple[str, str] | None = None  # (вид фото для /entries, подпись в форме): при добавлении можно сразу прикрепить фото
+    movable: bool = False        # юрлицо записи можно сменить в форме правки (нужно право править в обоих юрлицах)
+    on_move: Callable | None = None   # on_move(db, p, obj, old_entity_id) -> [текст] | None: что сделать со связанными записями при смене юрлица
 
 
 RESOURCES: dict[str, R] = {}
@@ -563,6 +565,7 @@ def save(db: Session, res: R, p: Principal, body: dict, obj: Any | None, *, code
     """code — другое право вместо обычного (водитель вносит «своё»: trips.create_own); extra — значения, которые
     задаёт программа, а не человек (кто внёс, код повторной отправки)."""
     creating = obj is None
+    moved_from = None
     code = code or perm(res, "create" if creating else "edit")
     try:
         values = parse_body(res, body, None if creating else current_values(res, obj))
@@ -577,6 +580,17 @@ def save(db: Session, res: R, p: Principal, body: dict, obj: Any | None, *, code
             if creating and not res.entity_from:
                 values["legal_entity_id"] = parse_one(F("legal_entity_id", "Юридическое лицо", "entity", required=True), body.get("legal_entity_id"))
             entity_id = _entity_of(res, db, values, obj)
+            raw_ent = body.get("legal_entity_id")
+            if not creating and res.movable and raw_ent not in (None, "") and str(raw_ent) != str(obj.legal_entity_id):
+                # смена юрлица: право править нужно и в прежнем, и в новом; ссылки записи проверяются уже по новому
+                new_ent = parse_one(F("legal_entity_id", "Юридическое лицо", "entity", required=True), raw_ent)
+                target = db.get(LegalEntity, new_ent)
+                if target is None or target.archived_at:
+                    raise Invalid({"legal_entity_id": "Выберите юридическое лицо"})
+                if not p.can(code, obj.legal_entity_id) or not p.can(code, new_ent):
+                    raise Invalid({"legal_entity_id": "Нет права переносить в это юрлицо"})
+                moved_from = obj.legal_entity_id
+                values["legal_entity_id"] = entity_id = new_ent
             if entity_id is None:
                 raise Invalid({("vehicle_id" if res.entity_from == "vehicle" else "legal_entity_id"): "Выберите значение из списка"})
             if res.entity_from == "vehicle" and not creating and "vehicle_id" in values:
@@ -618,6 +632,8 @@ def save(db: Session, res: R, p: Principal, body: dict, obj: Any | None, *, code
     audit.log(db, p, f"{res.key}.{'create' if creating else 'update'}", res.key, obj.id, entity_id,
               changes=_changes(res, before, values) if not creating else {k: serialize(v) for k, v in values.items() if v not in (None, "")})
     warnings = list(res.warn(db, obj)) if res.warn else []
+    if moved_from is not None and res.on_move:
+        warnings += res.on_move(db, p, obj, moved_from) or []
     if res.after_save:
         warnings += res.after_save(db, p, obj, creating) or []
     db.commit()
@@ -656,7 +672,7 @@ def meta_out(db: Session, res: R, p: Principal) -> dict:
             rows = db.execute(select(col, func.count()).where(col != "").group_by(col).order_by(func.count().desc()).limit(40)).all()
             suggestions[f.name] = [r[0] for r in rows]
     return {
-        "key": res.key, "title": res.title, "one": res.one, "scope": res.scope, "entity_from": res.entity_from,
+        "key": res.key, "title": res.title, "one": res.one, "scope": res.scope, "entity_from": res.entity_from, "movable": res.movable,
         "date_field": res.date, "states": [{"value": k, "label": v} for k, v in res.states.items()], "fields": fields, "columns": [{"name": c.name, "label": c.label, "kind": c.kind, "sum": c.sum, "first": c.first} for c in res.cols],
         "entities": allowed_entities(db, p, code_c) if res.scope == "entity" else [], "suggestions": suggestions,
         "can": {"view": p.can(perm(res, "view")), "create": p.can(code_c), "edit": p.can(perm(res, "edit")), "void": p.can(perm(res, "void"))},
@@ -866,5 +882,7 @@ def options(ref: str, q: str = "", legal_entity_id: int | None = None, p: Princi
         query = select(GarbageRoute).where(scope.cond(GarbageRoute.legal_entity_id), GarbageRoute.archived_at.is_(None)).order_by(GarbageRoute.name)
         if t:
             query = query.where(GarbageRoute.name.ilike(t))
-        return {"items": [{"id": r.id, "label": r.name, "legal_entity_id": r.legal_entity_id} for r in db.scalars(query.limit(300))]}
+        # fill: что подставить в форму при выборе маршрута (закреплённый за маршрутом мусоровоз)
+        return {"items": [{"id": r.id, "label": r.name, "legal_entity_id": r.legal_entity_id, "fill": {"vehicle_id": r.vehicle_id} if r.vehicle_id else None}
+                          for r in db.scalars(query.limit(300))]}
     raise fail(404, "not_found", "Такого списка нет")

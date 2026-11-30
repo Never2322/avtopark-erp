@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound, LogOut, Pencil, Plus, Search, Trash2, UserCog } from "lucide-react";
-import { get, patch, post } from "../api";
+import { Copy, KeyRound, LogOut, MessagesSquare, Pencil, Plus, Search, Trash2, UserCog } from "lucide-react";
+import { errorText, get, patch, post, put } from "../api";
 import { useAuth } from "../auth";
 import { fmtDateTime } from "../format";
 import { Page, useDebounced, useUrlState } from "../hooks";
@@ -110,6 +110,7 @@ export function Users() {
   const [form, setForm] = useState<UserRow | "new" | null>(null);
   const [pw, setPw] = useState<{ login: string; password: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "reset" | "logout"; u: UserRow } | null>(null);
+  const [contacts, setContacts] = useState<UserRow | null>(null);
   useEffect(() => { if (debounced !== s.q) setS({ q: debounced }); }, [debounced]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setText(s.q); }, [s.q]);
   const manage = can("users.manage");
@@ -144,6 +145,9 @@ export function Users() {
                       <Button size="sm" icon={Pencil} onClick={() => setForm(u)}>Изменить</Button>
                       <Button size="sm" icon={KeyRound} aria-label={`Сбросить пароль ${u.login}`} onClick={() => setConfirm({ kind: "reset", u })}>Пароль</Button>
                       <Button size="sm" icon={LogOut} aria-label={`Завершить сеансы ${u.login}`} onClick={() => setConfirm({ kind: "logout", u })} />
+                      {u.roles.some((r) => r.code === "gen_director") && (
+                        <Button size="sm" icon={MessagesSquare} onClick={() => setContacts(u)} title="Кому этот пользователь может писать в чатах">Чаты</Button>
+                      )}
                     </div>
                   ) : null },
                 ]} />
@@ -154,8 +158,42 @@ export function Users() {
       </Card>
       {form && <UserForm initial={form === "new" ? undefined : form} onClose={() => setForm(null)} onCreated={(login, password) => setPw({ login, password })} />}
       {pw && <PasswordBox login={pw.login} password={pw.password} onClose={() => setPw(null)} />}
+      {contacts && <ChatContacts u={contacts} onClose={() => setContacts(null)} />}
       {confirm?.kind === "reset" && <ConfirmModal title={`Сбросить пароль ${confirm.u.login}?`} confirmLabel="Сбросить" danger text="Старый пароль перестанет работать, все сеансы пользователя завершатся. Новый временный пароль покажем один раз." onConfirm={() => reset.mutateAsync(confirm.u)} onClose={() => setConfirm(null)} />}
       {confirm?.kind === "logout" && <ConfirmModal title={`Завершить все сеансы ${confirm.u.login}?`} confirmLabel="Завершить" text="Пользователя выбросит из системы на всех устройствах. Войти снова он сможет со своим паролем." onConfirm={() => logout.mutateAsync(confirm.u)} onClose={() => setConfirm(null)} />}
     </>
+  );
+}
+
+/** Генеральный директор пишет в чатах только тем, кого здесь отметил администратор. */
+function ChatContacts({ u, onClose }: { u: UserRow; onClose: () => void }) {
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["chat-limits", u.id], queryFn: () => get<{ allowed: number[]; people: { user_id: number; name: string }[] }>(`/chats/limits/${u.id}`) });
+  const [picked, setPicked] = useState<Set<number> | null>(null);
+  const [find, setFind] = useState("");
+  const [busy, setBusy] = useState(false);
+  const sel = picked ?? new Set(q.data?.allowed ?? []);
+  const toggle = (id: number) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); };
+  const shown = (q.data?.people ?? []).filter((p) => !find.trim() || p.name.toLowerCase().includes(find.trim().toLowerCase()));
+  const save = async () => {
+    setBusy(true);
+    try { await put(`/chats/limits/${u.id}`, { user_ids: [...sel] }); toast.success("Сохранено"); onClose(); }
+    catch (e) { toast.error(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`Кому ${u.employee_name || u.login} может писать в чатах`} onClose={onClose}
+      footer={<><Button onClick={onClose}>Отмена</Button><Button variant="primary" loading={busy} onClick={save}>Сохранить ({sel.size})</Button></>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>У генерального директора в чатах будут только отмеченные люди: он может писать им, а они — ему. Остальные его в чатах не видят.</p>
+        <input className="input" placeholder="Найти по фамилии" value={find} onChange={(e) => setFind(e.target.value)} />
+        {q.isLoading ? <span className="muted">Загрузка…</span> : (
+          <div className="contacts-list">
+            {shown.map((p) => (
+              <label key={p.user_id} className="contacts-row"><input type="checkbox" checked={sel.has(p.user_id)} onChange={() => toggle(p.user_id)} /> {p.name}</label>
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }

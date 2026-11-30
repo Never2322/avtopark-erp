@@ -132,3 +132,33 @@ def prepare_chat(filename: str | None, data: bytes) -> Prepared:
     if ext not in CHAT_DOC_TYPES or ext in ("pdf",):
         raise fail(422, "bad_file_type", f"Файл «{name}» не подходит. Можно фото, PDF, документы Word и Excel, презентации, текст, архивы, видео и аудио", "files")
     return Prepared(data=data, content_type=CHAT_DOC_TYPES[ext], sha256=hashlib.sha256(data).hexdigest(), name=name)
+
+
+# ---------------------------------------------------------------- голосовые сообщения
+
+VOICE_TYPES = {"audio/webm", "audio/ogg", "audio/mp4"}
+VOICE_MAX_BYTES = 10 * 1024 * 1024
+VOICE_MAX_SECONDS = 600
+
+
+def sniff_audio(data: bytes) -> str | None:
+    """Запись с микрофона из браузера: WebM (Chrome, Edge, Firefox), Ogg (Firefox) или MP4 (Safari, iPhone)."""
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "audio/webm"
+    if data[:4] == b"OggS":
+        return "audio/ogg"
+    if data[4:8] == b"ftyp":
+        return "audio/mp4"
+    return None
+
+
+def prepare_voice(data: bytes) -> Prepared:
+    if not data:
+        raise fail(422, "empty_file", "Запись пустая: попробуйте ещё раз", "voice")
+    if len(data) > VOICE_MAX_BYTES:
+        raise fail(422, "file_too_big", "Голосовое слишком длинное: запишите покороче", "voice")
+    ctype = sniff_audio(data)
+    if ctype is None:
+        raise fail(422, "bad_file_type", "Это не запись голоса", "voice")
+    ext = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a"}[ctype]
+    return Prepared(data=data, content_type=ctype, sha256=hashlib.sha256(data).hexdigest(), name=f"голосовое.{ext}")

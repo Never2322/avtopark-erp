@@ -81,7 +81,7 @@ def test_all_sources_add_up(world, make_client):
     for k, v in c.items():                                               # строки списка сходятся с суммой по статье
         if v["counted"]:
             assert round(sum(r["amount"] for r in overview(d, cat=k)["items"]), 2) == v["amount"], k
-    assert d.get("/dashboard").json()["expenses"]["month_total"] == 15000
+    assert d.get("/dashboard").json()["expenses"]["month_total"] == 15000 - 2500        # на главной «Расходы за месяц» без топлива
     rows = j["items"]
     assert len({(r["cat"], r["id"]) for r in rows}) == len(rows)         # у каждой строки свой ключ: по нему страница различает строки
 

@@ -275,7 +275,7 @@ export function Shell() {
   // что доступно этому человеку; пустые группы не показываются
   // администратор и директор видят в меню всё, на что у роли есть права — в том числе страницы водителя, механика и грузчика
   // («Внести часы», «Мои записи», «Счётчик ходок»…): ограничения «только водителю мусоровоза» и «не офису» к ним не применяются
-  const boss = me!.roles.some((r) => r.code === "admin" || r.code === "director");
+  const boss = me!.roles.some((r) => r.code === "admin" || r.code === "director" || r.code === "gen_director");
   const visible = (i: Item) => {
     // пустой список прав — пункт для всех (например, «Чаты»)
     if ((i.any.length > 0 && !canAny(...i.any)) || (i.all && !i.all.every((k) => can(k)))) return false;

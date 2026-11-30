@@ -1477,6 +1477,7 @@ class GarbageRoute(Audited, Voidable, Base):
     name: Mapped[str] = mapped_column(String(120))
     streets: Mapped[str] = mapped_column(Text, default="", server_default="")
     note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), index=True)        # закреплённый за маршрутом мусоровоз
     __table_args__ = (
         Index("uq_garbage_routes_name_active", "legal_entity_id", text("lower(name)"), unique=True, postgresql_where=text("archived_at IS NULL")),
     )
@@ -1665,6 +1666,23 @@ class ChatMessage(Base):
     __table_args__ = (Index("ix_chat_messages_chat", "chat_id", "id"),)
 
 
+class ChatProfile(Base):
+    """Профиль человека в чатах: как его зовут в переписке, телефон (обязателен) и аватар (по желанию)."""
+    __tablename__ = "chat_profiles"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    phone: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    avatar_file_id: Mapped[int | None] = mapped_column(ForeignKey("stored_files.id"))
+    updated_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now(), onupdate=func.now())
+
+
+class ChatContact(Base):
+    """Кому может писать в чатах человек с ограничением (генеральный директор): список выбирает администратор."""
+    __tablename__ = "chat_contacts"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    allowed_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+
+
 class ChatAttachment(Base):
     """Файл или фото в сообщении чата. Сам файл — в stored_files (попадает в резервные копии)."""
     __tablename__ = "chat_attachments"
@@ -1672,3 +1690,5 @@ class ChatAttachment(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True)
     file_id: Mapped[int] = mapped_column(ForeignKey("stored_files.id"))
     position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    kind: Mapped[str] = mapped_column(String(10), default="file", server_default="file")       # file — файл или фото, voice — голосовое
+    duration_ms: Mapped[int | None] = mapped_column(Integer)                                   # длительность голосового
