@@ -16,7 +16,7 @@ use crate::ota::{CheckResult, Manifest, Ota};
 /// Адрес сервера. Задаётся при сборке (переменная KONTUR_SERVER в GitHub Actions), иначе — основной сервер.
 pub const SERVER: &str = match option_env!("KONTUR_SERVER") {
     Some(url) => url,
-    None => "https://avtopark-erp.duckdns.org",
+    None => "https://prima-service54.ru",
 };
 /// Версия самого приложения (оболочки).
 pub const SHELL: &str = env!("CARGO_PKG_VERSION");

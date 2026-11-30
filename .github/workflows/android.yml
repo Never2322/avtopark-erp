@@ -8,7 +8,7 @@
 # Секреты (Settings → Secrets and variables → Actions):
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS — ключ подписи (без них соберётся отладочная версия);
 #   GOOGLE_SERVICES_JSON — google-services.json из Firebase (без него приложение работает, но уведомления не приходят).
-# Переменная (Variables): APP_URL — адрес сервера, по умолчанию https://avtopark-erp.duckdns.org.
+# Переменная (Variables): APP_URL — адрес сервера, по умолчанию https://prima-service54.ru.
 name: "Android: приложение Контур"
 
 on:
@@ -25,8 +25,10 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write          # создать релиз и приложить к нему .apk
     env:
-      KONTUR_SERVER: ${{ vars.APP_URL || 'https://avtopark-erp.duckdns.org' }}
+      KONTUR_SERVER: ${{ vars.APP_URL || 'https://prima-service54.ru' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -108,13 +110,35 @@ jobs:
         run: |
           mkdir -p out
           find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec cp {} out/ \;
-          cd out && for f in *.apk; do mv "$f" "kontur-${{ steps.prep.outputs.version }}-${f#app-}"; done && ls -la
+          cd out && for f in *.apk; do mv "$f" "kontur-${{ steps.prep.outputs.version }}-${f#app-}"; done
+          # копия с постоянным именем: ссылка …/releases/latest/download/kontur.apk всегда ведёт на последнюю версию
+          if [ "$(ls *.apk | wc -l)" -eq 1 ]; then cp *.apk kontur.apk; fi
+          ls -la
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: kontur-${{ steps.prep.outputs.version }}
           path: mobile/out/*.apk
           if-no-files-found: error
+
+      # Релиз на GitHub (вкладка Releases): только подписанные сборки — их можно ставить поверх друг друга
+      - name: Релиз на GitHub
+        if: steps.prep.outputs.signed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.prep.outputs.version }}
+          name: Контур ${{ steps.prep.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: mobile/out/*.apk
+          body: |
+            Приложение «Контур» для Android, версия ${{ steps.prep.outputs.version }}.
+            Сервер: ${{ env.KONTUR_SERVER }}. Уведомления Firebase: ${{ steps.prep.outputs.firebase == 'true' && 'подключены' || 'не подключены' }}.
+
+            Установка: скачайте `kontur.apk` на телефон и откройте; новая версия ставится поверх старой.
+            Интерфейс приложения обновляется сам, по воздуху: новый .apk нужен, только когда меняется само приложение.
+
+            Ссылка на последнюю версию (не меняется): https://github.com/${{ github.repository }}/releases/latest/download/kontur.apk
 
       - name: Итог
         run: |
