@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BellRing, Check, CheckCheck, Download, FileText, Lock, LogOut, Mic, Pause, Phone, Play, UserRound, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
-import { api, errorText, get, post, upload, apiUrl } from "../api";
+import { ArrowLeft, BellRing, Check, CheckCheck, Crown, Download, FileText, Image as ImageIcon, Info, Lock, LogOut, Mic, Pause, Pencil, Phone, Play, UserRound, UserMinus, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
+import { api, errorText, get, post, put, upload, apiUrl } from "../api";
 import { fmtSize } from "../format";
 import { playSound } from "../sound";
 import { enablePush, pushState } from "../push";
@@ -34,8 +34,10 @@ const EMOJI: { title: string; list: string }[] = [
   { title: "Погода и еда", list: "☀️ 🌤️ ⛅ ☁️ 🌧️ ⛈️ 🌨️ ❄️ ☃️ 🌬️ 🌫️ 🌈 ☔ 🎄 🎅 ☕ 🍵 🥤 🍔 🍕 🌭 🥪 🍞 🍎 🍰 🍫" },
 ];
 type ChatRow = { id: number; is_group: boolean; title: string; members: number; unread: number; last: Msg | null; updated_at: string; avatar_user_id: number | null };
-type Head = { id: number; is_group: boolean; title: string; can_write: boolean; avatar_user_id: number | null; phone: string;
-  members: { user_id: number; name: string; me: boolean; phone: string; avatar: boolean }[] };
+type Member = { user_id: number; name: string; me: boolean; phone: string; avatar: boolean; position: string; owner: boolean; joined_at: string | null };
+type Head = { id: number; is_group: boolean; title: string; can_write: boolean; can_manage: boolean; avatar_user_id: number | null; phone: string;
+  position: string; created_at: string | null; created_by: string; members: Member[] };
+type MediaItem = ChatFile & { message_id: number; author: string; created_at: string };
 type Person = { user_id: number; name: string; position: string; phone: string; avatar: boolean };
 
 const POLL_MS = 4000;
@@ -132,6 +134,7 @@ function ChatView({ id }: { id: number }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [info, setInfo] = useState(false);
   const [picked, setPicked] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [viewing, setViewing] = useState<ChatFile | null>(null);
@@ -292,16 +295,20 @@ function ChatView({ id }: { id: number }) {
     <>
       <header className="chat-head">
         <Link to="/chats" className="btn ghost icon-btn chat-back" aria-label="К списку чатов"><ArrowLeft size={18} /></Link>
-        <Ava name={h?.title ?? ""} group={h?.is_group} userId={h?.avatar_user_id} />
-        <div className="chat-head-title">
-          <strong>{h?.title ?? "…"}</strong>
-          {h && !h.is_group && h.phone && <a className="chat-phone" href={`tel:${h.phone.replace(/[^\d+]/g, "")}`}><Phone size={12} aria-hidden /> {h.phone}</a>}
-          {h?.is_group && <span className="muted small" title={h.members.map((m) => m.name).join(", ")}>{h.members.length} участн. · {h.members.map((m) => (m.me ? "вы" : m.name.split(" ")[0])).join(", ")}</span>}
-        </div>
-        {h?.is_group && <>
-          <Button size="sm" icon={UserPlus} onClick={() => setAdding(true)}>Добавить</Button>
-          <Button size="sm" variant="ghost" icon={LogOut} onClick={leave} title="Выйти из чата">Выйти</Button>
-        </>}
+        <button type="button" className="chat-head-who" onClick={() => setInfo(true)} disabled={!h}
+          title={h?.is_group ? "Участники, фото и файлы чата" : "Профиль, фото и файлы"}>
+          <Ava name={h?.title ?? ""} group={h?.is_group} userId={h?.avatar_user_id} />
+          <span className="chat-head-title">
+            <strong>{h?.title ?? "…"}</strong>
+            {h && !h.is_group && <span className="muted small">{[h.position, h.phone].filter(Boolean).join(" · ") || "Профиль, фото и файлы"}</span>}
+            {h?.is_group && <span className="muted small">{members(h.members.length)} · {h.members.map((m) => (m.me ? "вы" : m.name.split(" ")[0])).join(", ")}</span>}
+          </span>
+        </button>
+        {h && !h.is_group && h.phone && (
+          <a className="btn ghost icon-btn" href={telHref(h.phone)} aria-label={`Позвонить: ${h.phone}`} title={`Позвонить: ${h.phone}`}><Phone size={17} /></a>
+        )}
+        {h?.is_group && <Button size="sm" icon={UserPlus} onClick={() => setAdding(true)} className="hide-sm">Добавить</Button>}
+        {h && <Button size="sm" variant="ghost" icon={Info} onClick={() => setInfo(true)} aria-label="Информация о чате" title="Информация о чате" />}
       </header>
       <div className={`chat-msgs ${dragging ? "drop" : ""}`} ref={box}
         onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
@@ -404,7 +411,177 @@ function ChatView({ id }: { id: number }) {
         document.body,
       )}
       {adding && h && <AddPeople chatId={id} exclude={h.members.map((m) => m.user_id)} onClose={() => setAdding(false)} />}
+      {info && h && !adding && (
+        <ChatInfo head={h} onClose={() => setInfo(false)} onAdd={() => setAdding(true)} onLeave={leave} onView={(f) => { setInfo(false); setViewing(f); }} />
+      )}
     </>
+  );
+}
+
+/** «1 участник», «3 участника», «5 участников». */
+function members(n: number) {
+  const d = n % 10, h = n % 100;
+  return `${n} ${d === 1 && h !== 11 ? "участник" : d >= 2 && d <= 4 && (h < 12 || h > 14) ? "участника" : "участников"}`;
+}
+const dateRu = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }) : "");
+const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
+
+type InfoTab = "members" | "photo" | "file" | "voice";
+const MEDIA_LIMIT = 300;
+
+/** Информация о чате, как в Telegram: кто в чате, фото, файлы и голосовые. Создатель общего чата переименовывает его и убирает людей. */
+function ChatInfo({ head: h, onClose, onAdd, onLeave, onView }: {
+  head: Head; onClose: () => void; onAdd: () => void; onLeave: () => void; onView: (f: ChatFile) => void;
+}) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const nav = useNavigate();
+  const [tab, setTab] = useState<InfoTab>(h.is_group ? "members" : "photo");
+  const [q, setQ] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const other = h.is_group ? null : h.members.find((m) => !m.me) ?? null;
+  const media = useQuery({ queryKey: ["chat-media", h.id, tab], enabled: tab !== "members",
+    queryFn: () => get<{ items: MediaItem[] }>(`/chats/${h.id}/media?kind=${tab}`) });
+  const shown = useMemo(() => {
+    const n = q.trim().toLowerCase();
+    return n ? h.members.filter((m) => m.name.toLowerCase().includes(n) || m.position.toLowerCase().includes(n)) : h.members;
+  }, [h.members, q]);
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["chat", h.id] }); qc.invalidateQueries({ queryKey: ["chats"] }); };
+
+  const rename = async () => {
+    if (renaming === null) return;
+    setBusy(true);
+    try { await put(`/chats/${h.id}`, { title: renaming }); refresh(); setRenaming(null); toast.success("Чат переименован"); }
+    catch (e) { toast.error(errorText(e)); } finally { setBusy(false); }
+  };
+  const remove = async (m: Member) => {
+    if (!window.confirm(`Убрать из чата: ${m.name}? Вернуть сможет любой участник через «Добавить».`)) return;
+    try { await api("DELETE", `/chats/${h.id}/members/${m.user_id}`); refresh(); toast.success(`${m.name} больше не в чате`); }
+    catch (e) { toast.error(errorText(e)); }
+  };
+  const write = async (m: Member) => {
+    try { const r = await post<{ id: number }>("/chats/direct", { user_id: m.user_id }); qc.invalidateQueries({ queryKey: ["chats"] }); onClose(); nav(`/chats/${r.id}`); }
+    catch (e) { toast.error(errorText(e)); }
+  };
+
+  const tabs: { id: InfoTab; label: string }[] = [
+    ...(h.is_group ? [{ id: "members" as const, label: "Участники" }] : []),
+    { id: "photo", label: "Фото" }, { id: "file", label: "Файлы" }, { id: "voice", label: "Голосовые" },
+  ];
+  const items = media.data?.items ?? [];
+  return (
+    <Modal title={h.is_group ? "Информация о группе" : "Информация о собеседнике"} onClose={onClose}>
+      <div className="chat-info">
+        <div className="chat-info-hero">
+          <Ava name={h.title} group={h.is_group} userId={h.avatar_user_id} size="lg" />
+          {renaming !== null ? (
+            <form className="chat-info-rename" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
+              <input className="input" autoFocus value={renaming} maxLength={80} aria-label="Название чата" onChange={(e) => setRenaming(e.target.value)} />
+              <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!renaming.trim()}>Сохранить</Button>
+              <Button size="sm" variant="ghost" onClick={() => setRenaming(null)}>Отмена</Button>
+            </form>
+          ) : (
+            <h3 className="chat-info-title">
+              <span>{h.title}</span>
+              {h.can_manage && <button type="button" className="btn ghost icon-btn" onClick={() => setRenaming(h.title)} aria-label="Переименовать чат" title="Переименовать"><Pencil size={15} /></button>}
+            </h3>
+          )}
+          <div className="muted small">
+            {h.is_group
+              ? <>{members(h.members.length)}{h.created_at && <> · создан {dateRu(h.created_at)}{h.created_by && <>, {h.created_by}</>}</>}</>
+              : other?.position || "Личная переписка"}
+          </div>
+          {other?.phone && <a className="chat-info-phone" href={telHref(other.phone)}><Phone size={15} aria-hidden /> {other.phone}</a>}
+          {h.is_group && (
+            <div className="chat-info-actions">
+              <Button size="sm" icon={UserPlus} onClick={onAdd}>Добавить</Button>
+              <Button size="sm" variant="ghost" icon={LogOut} onClick={onLeave}>Выйти из чата</Button>
+            </div>
+          )}
+        </div>
+
+        <div className="chat-info-tabs" role="tablist" aria-label="Что показать">
+          {tabs.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>{t.label}</button>
+          ))}
+        </div>
+
+        {tab === "members" ? (
+          <div className="chat-info-list">
+            {h.members.length > 6 && (
+              <label className="chat-search"><Search size={15} aria-hidden /><input className="input" placeholder="Найти участника" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+            )}
+            {shown.map((m) => (
+              <div key={m.user_id} className="chat-member">
+                <Ava name={m.name} userId={m.avatar ? m.user_id : null} size="sm" />
+                <div className="chat-member-who">
+                  <div className="chat-member-name">
+                    <span>{m.name}</span>
+                    {m.owner && <span className="chat-tag owner" title="Создатель чата"><Crown size={11} aria-hidden /> создатель</span>}
+                    {m.me && <span className="chat-tag">вы</span>}
+                  </div>
+                  {(m.position || (m.joined_at && !m.owner)) && (
+                    <div className="muted small">
+                      {[m.position, m.joined_at && !m.owner ? `в чате с ${new Date(m.joined_at).toLocaleDateString("ru-RU")}` : ""].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                  {m.phone && <a className="chat-member-phone small" href={telHref(m.phone)}><Phone size={11} aria-hidden /> {m.phone}</a>}
+                </div>
+                {!m.me && (
+                  <button type="button" className="btn ghost icon-btn" onClick={() => write(m)} aria-label={`Написать лично: ${m.name}`} title="Написать лично">
+                    <MessageSquarePlus size={16} />
+                  </button>
+                )}
+                {!m.me && h.can_manage && (
+                  <button type="button" className="btn ghost icon-btn chat-member-remove" onClick={() => remove(m)} aria-label={`Убрать из чата: ${m.name}`} title="Убрать из чата">
+                    <UserMinus size={16} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {shown.length === 0 && <p className="muted small">Никого не нашлось</p>}
+          </div>
+        ) : media.isLoading ? <Spinner /> : media.error ? <Alert tone="error">{errorText(media.error)}</Alert> : items.length === 0 ? (
+          <Empty icon={tab === "photo" ? ImageIcon : tab === "voice" ? Mic : FileText}
+            title={tab === "photo" ? "Фото пока нет" : tab === "voice" ? "Голосовых пока нет" : "Файлов пока нет"}>
+            Всё, что пришлют в этот чат, соберётся здесь.
+          </Empty>
+        ) : tab === "photo" ? (
+          <div className="chat-info-photos">
+            {items.map((f) => (
+              <button key={`${f.message_id}-${f.id}`} type="button" onClick={() => onView(f)}
+                title={`${f.author}, ${new Date(f.created_at).toLocaleString("ru-RU")}`} aria-label={`Открыть фото ${f.name}`}>
+                <img src={fileUrl(h.id, f, "thumb")} alt="" loading="lazy" />
+              </button>
+            ))}
+          </div>
+        ) : tab === "file" ? (
+          <div className="chat-info-list">
+            {items.map((f) => (
+              <a key={`${f.message_id}-${f.id}`} className="chat-info-file" href={fileUrl(h.id, f, "download")} download={f.name}>
+                <span className="chat-info-file-ico"><FileText size={18} aria-hidden /></span>
+                <span className="chat-member-who">
+                  <span className="chat-member-name"><span>{f.name}</span></span>
+                  <span className="muted small">{fmtSize(f.size)} · {f.author} · {shortWhen(f.created_at)}</span>
+                </span>
+                <Download size={16} aria-hidden className="muted" />
+              </a>
+            ))}
+          </div>
+        ) : (
+          <div className="chat-info-list">
+            {items.map((f) => (
+              <div key={`${f.message_id}-${f.id}`} className="chat-info-voice">
+                <div className="muted small">{f.author} · {shortWhen(f.created_at)}</div>
+                <VoicePlayer src={fileUrl(h.id, f)} durationMs={f.duration_ms ?? 0} seed={f.id} mine={false} />
+              </div>
+            ))}
+          </div>
+        )}
+        {tab !== "members" && items.length >= MEDIA_LIMIT && <p className="muted small">Показаны последние {MEDIA_LIMIT}.</p>}
+      </div>
+    </Modal>
   );
 }
 

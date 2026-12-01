@@ -104,3 +104,24 @@ export function installAppDownloads(): void {
     bridge.download(a.href);
   }, true);
 }
+
+// ---------------------------------------------------------------- строка состояния телефона
+
+type AndroidBridge = { download(url: string): void; safeArea?: () => string; statusBar?: (light: boolean) => void };
+const androidBridge = () => (window as unknown as { KonturAndroid?: AndroidBridge }).KonturAndroid;
+
+/** Отступ под часы и значки телефона: приложение Android сообщает, насколько интерфейс заходит под строку состояния.
+ *  Дальше изменения (поворот экрана) главный экран приложения присылает сам. В старых версиях приложения метода нет — ничего не делаем. */
+export function installSafeArea(): void {
+  const raw = androidBridge()?.safeArea?.();
+  if (!raw) return;
+  const [top, bottom] = raw.split(",").map((x) => Math.max(0, Number(x) || 0));
+  const s = document.documentElement.style;
+  s.setProperty("--native-safe-top", `${top}px`);
+  s.setProperty("--native-safe-bottom", `${bottom}px`);
+}
+
+/** Цвет значков строки состояния под тему: на светлой теме — тёмные, на тёмной — светлые. */
+export function appStatusBar(light: boolean): void {
+  try { androidBridge()?.statusBar?.(light); } catch { /* старая версия приложения */ }
+}

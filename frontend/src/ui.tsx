@@ -3,6 +3,7 @@ import {
   AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, ChevronLeft, ChevronRight, Flame, Hourglass, Inbox, Info, Loader2,
   Lock, Minus, Package, Play, Search, Wrench, X, XCircle, FileText, type LucideIcon,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 import { ApiError, errorText } from "./api";
 
 /* ---------------- кнопки и статусы ---------------- */
@@ -341,17 +342,19 @@ export function Modal({ title, onClose, children, footer, wide }: { title: strin
       prev?.focus?.();
     };
   }, [onClose]);
-  return (
+  // окно выносим в body: внутри страницы своя «стопка» слоёв (isolation), и шапка сайта на телефоне перекрывала верх окна
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => (down.current = e.target === e.currentTarget)} onClick={(e) => down.current && e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="modal-head">
           <h2>{title}</h2>
-          <Button variant="ghost" size="sm" icon={X} onClick={onClose} aria-label="Закрыть" />
+          <Button variant="ghost" size="sm" icon={X} onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)" className="modal-close" />
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

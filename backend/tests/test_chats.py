@@ -175,3 +175,43 @@ def test_quick_actions_are_personal(world, make_client):
     assert d.call("PUT", "/chats/me/quick-actions", json={"items": ["chats", "bill", "chats", "BAD!"]}).json()["items"] == ["chats", "bill"]
     assert d.get("/chats/me/quick-actions").json()["items"] == ["chats", "bill"]
     assert m.get("/chats/me/quick-actions").json()["items"] is None
+
+
+def test_group_info_members_media_and_owner_rights(world, make_client):
+    """«Информация о чате», как в Telegram: участники с должностью и создателем, вложения по видам, создатель переименовывает и убирает людей."""
+    from tests.test_dossier import png
+    d, drv, mech = make_client("dir_a"), make_client("drv1"), make_client("mech_a")
+    phone(d, drv, mech)
+    cid = d.post("/chats/group", {"title": "Ремонт", "user_ids": [uid("drv1"), uid("mech_a")]}).json()["id"]
+    h = drv.get(f"/chats/{cid}").json()
+    assert h["created_by"] and h["created_at"] and h["can_manage"] is False
+    assert h["members"][0]["user_id"] == uid("dir_a") and h["members"][0]["owner"] is True        # создатель первым
+    assert h["members"][1]["me"] is True and all(m["joined_at"] for m in h["members"]) and all("position" in m for m in h["members"])
+    assert d.get(f"/chats/{cid}").json()["can_manage"] is True
+
+    files = [("files", ("фото.png", png(), "image/png")), ("files", ("акт.docx", b"PK\x03\x04 docx", "application/octet-stream"))]
+    assert drv.call("POST", f"/chats/{cid}/messages/files", data={"text": "акт"}, files=files).status_code == 201
+    webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 300
+    assert mech.call("POST", f"/chats/{cid}/messages/voice", data={"duration_ms": "3000"}, files={"voice": ("v.webm", webm, "audio/webm")}).status_code == 201
+    assert [x["name"] for x in d.get(f"/chats/{cid}/media", params={"kind": "photo"}).json()["items"]] == ["фото.png"]
+    assert [x["name"] for x in d.get(f"/chats/{cid}/media", params={"kind": "file"}).json()["items"]] == ["акт.docx"]
+    voice = d.get(f"/chats/{cid}/media", params={"kind": "voice"}).json()["items"]
+    assert len(voice) == 1 and voice[0]["duration_ms"] == 3000 and voice[0]["author"]
+    assert d.get(f"/chats/{cid}/media", params={"kind": "x"}).status_code == 422
+    assert make_client("drv2").get(f"/chats/{cid}/media").status_code == 404
+
+    # переименовать и убрать участника — только создатель
+    assert drv.call("PUT", f"/chats/{cid}", json={"title": "Моё"}).status_code == 403
+    assert d.call("PUT", f"/chats/{cid}", json={"title": "  "}).status_code == 422
+    assert d.call("PUT", f"/chats/{cid}", json={"title": "Ремонт КАМАЗов"}).json()["title"] == "Ремонт КАМАЗов"
+    assert drv.call("DELETE", f"/chats/{cid}/members/{uid('mech_a')}").status_code == 403
+    assert d.call("DELETE", f"/chats/{cid}/members/{uid('dir_a')}").status_code == 422
+    assert d.call("DELETE", f"/chats/{cid}/members/{uid('mech_a')}").status_code == 200
+    assert mech.get(f"/chats/{cid}").status_code == 404
+    assert d.call("DELETE", f"/chats/{cid}/members/{uid('mech_a')}").status_code == 404
+    # создатель вышел — управлять может любой оставшийся
+    assert d.post(f"/chats/{cid}/leave").status_code == 200
+    assert drv.get(f"/chats/{cid}").json()["can_manage"] is True
+
+    direct = drv.post("/chats/direct", {"user_id": uid("dir_a")}).json()["id"]
+    assert drv.call("PUT", f"/chats/{direct}", json={"title": "x"}).status_code == 422

@@ -10,9 +10,10 @@ import { ToastProvider } from "./ui";
 import { App } from "./App";
 import "./styles.css";
 import { unlockSoundOnFirstGesture } from "./sound";
-import { installAppDownloads, otaConfirm } from "./native";
+import { installAppDownloads, installSafeArea, otaConfirm } from "./native";
 
 unlockSoundOnFirstGesture();
+installSafeArea();
 
 const client = new QueryClient({
   defaultOptions: {

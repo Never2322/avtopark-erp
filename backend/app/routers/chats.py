@@ -437,23 +437,81 @@ def set_quick(body: QuickIn, p: Principal = Depends(current), db: Session = Depe
 
 # ---------------------------------------------------------------- один чат
 
+def can_manage(chat: Chat, me: int, members: list[int]) -> bool:
+    """Переименовать общий чат и убрать из него человека может создатель; если создатель вышел — любой участник."""
+    return chat.is_group and (chat.created_by_id == me or chat.created_by_id not in members)
+
+
 @router.get("/{chat_id}")
 def chat_head(chat_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
     chat, _ = membership(db, p, chat_id)
     members = members_of(db, [chat.id])[chat.id]
-    names = user_names(db, set(members))
+    names = user_names(db, set(members) | {chat.created_by_id})
     prof = profiles(db, set(members))
     others = [u for u in members if u != p.id]
+    position = {e.user_id: e.position for e in db.scalars(select(Employee).where(Employee.user_id.in_(members), Employee.archived_at.is_(None)))}         if members else {}
+    joined = dict(db.execute(select(ChatMember.user_id, ChatMember.joined_at).where(ChatMember.chat_id == chat.id)).all())
     can_write = True
     try:
         check_send(db, p, chat, "text")
     except Exception as e:                                # покажем странице, почему написать нельзя (кроме отсутствия телефона)
         can_write = getattr(e, "detail", {}).get("code") == "phone_required"
+    rows = [{"user_id": u, "name": names.get(u, ""), "me": u == p.id, "phone": prof.get(u, {}).get("phone", ""),
+             "avatar": prof.get(u, {}).get("avatar", False), "position": position.get(u) or "", "owner": chat.is_group and u == chat.created_by_id,
+             "joined_at": joined[u].isoformat() if joined.get(u) else None} for u in members]
+    rows.sort(key=lambda r: (not r["owner"], not r["me"], r["name"].lower()))   # создатель и вы — сверху, дальше по алфавиту
     return {"id": chat.id, "is_group": chat.is_group, "title": title_of(chat, members, p.id, names), "can_write": can_write,
+            "can_manage": can_manage(chat, p.id, members),
+            "created_at": chat.created_at.isoformat() if chat.created_at else None,
+            "created_by": names.get(chat.created_by_id, "") if chat.created_by_id else "",
             "avatar_user_id": others[0] if not chat.is_group and others and prof.get(others[0], {}).get("avatar") else None,
             "phone": prof.get(others[0], {}).get("phone", "") if not chat.is_group and others else "",
-            "members": [{"user_id": u, "name": names.get(u, ""), "me": u == p.id, "phone": prof.get(u, {}).get("phone", ""),
-                         "avatar": prof.get(u, {}).get("avatar", False)} for u in members]}
+            "position": position.get(others[0]) or "" if not chat.is_group and others else "",
+            "members": rows}
+
+
+class TitleIn(BaseModel):
+    title: str = ""
+
+
+@router.put("/{chat_id}")
+def rename(chat_id: int, body: TitleIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    chat, _ = membership(db, p, chat_id)
+    if not chat.is_group:
+        raise fail(422, "direct", "Личный чат переименовать нельзя")
+    if not can_manage(chat, p.id, members_of(db, [chat.id])[chat.id]):
+        raise fail(403, "not_owner", "Переименовать чат может только его создатель")
+    chat.title = clean(body.title, TITLE_MAX, "название чата", "title")
+    db.commit()
+    return {"ok": True, "title": chat.title}
+
+
+MEDIA_KINDS = {"photo", "file", "voice"}
+
+
+@router.get("/{chat_id}/media")
+def media(chat_id: int, kind: str = "photo", p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Вложения чата, как в «Информации о чате» в Telegram: фото, документы или голосовые — новые сверху, не больше 300."""
+    chat, _ = membership(db, p, chat_id)
+    if kind not in MEDIA_KINDS:
+        raise fail(422, "kind", "Неизвестный вид вложений", "kind")
+    q = (select(ChatMessage.id, ChatMessage.author_id, ChatMessage.created_at, StoredFile.id, StoredFile.original_name, StoredFile.size_bytes,
+                StoredFile.content_type, StoredFile.width, StoredFile.height, ChatAttachment.duration_ms)
+         .join(ChatAttachment, ChatAttachment.message_id == ChatMessage.id).join(StoredFile, StoredFile.id == ChatAttachment.file_id)
+         .where(ChatMessage.chat_id == chat.id, ChatMessage.deleted_at.is_(None)))
+    image_types = list(filesvc.IMAGE_TYPES)
+    if kind == "voice":
+        q = q.where(ChatAttachment.kind == "voice")
+    elif kind == "photo":
+        q = q.where(ChatAttachment.kind != "voice", StoredFile.content_type.in_(image_types))
+    else:
+        q = q.where(ChatAttachment.kind != "voice", StoredFile.content_type.not_in(image_types))
+    rows = db.execute(q.order_by(ChatMessage.id.desc(), ChatAttachment.position).limit(300)).all()
+    names = user_names(db, {r[1] for r in rows})
+    return {"items": [{"message_id": mid, "author": names.get(aid, "") if aid else "Удалённый пользователь", "created_at": at.isoformat(),
+                       "id": fid, "name": name, "size": size, "type": ctype, "image": kind == "photo", "width": w, "height": h,
+                       "voice": kind == "voice", "duration_ms": dur}
+                      for mid, aid, at, fid, name, size, ctype, w, h, dur in rows]}
 
 
 @router.get("/{chat_id}/messages")
@@ -612,6 +670,23 @@ def add_members(chat_id: int, body: MembersIn, p: Principal = Depends(current), 
             added += 1
     db.commit()
     return {"added": added}
+
+
+@router.delete("/{chat_id}/members/{user_id}")
+def remove_member(chat_id: int, user_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    chat, _ = membership(db, p, chat_id)
+    if not chat.is_group:
+        raise fail(422, "direct", "Из личного чата никого убрать нельзя")
+    if user_id == p.id:
+        raise fail(422, "self", "Чтобы уйти самому, нажмите «Выйти из чата»")
+    if not can_manage(chat, p.id, members_of(db, [chat.id])[chat.id]):
+        raise fail(403, "not_owner", "Убрать участника может только создатель чата")
+    m = db.get(ChatMember, (chat.id, user_id))
+    if not m or m.left_at is not None:
+        raise fail(404, "not_found", "Этого человека в чате нет")
+    m.left_at = utcnow()
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/{chat_id}/leave")

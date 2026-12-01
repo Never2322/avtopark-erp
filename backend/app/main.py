@@ -84,8 +84,10 @@ async def lifespan(app: FastAPI):
     sweeper = asyncio.create_task(notify.scheduler()) if s.notify_schedule else None
     sender = asyncio.create_task(channels.worker()) if s.notify_schedule and (channels.telegram_enabled() or channels.email_enabled()) else None
     reader = asyncio.create_task(channels.poller()) if s.notify_schedule and channels.telegram_enabled() else None
+    from app.routers import tracking
+    gps = asyncio.create_task(tracking.scheduler()) if s.notify_schedule else None      # пробег из Автонавикс раз в день
     yield
-    for t in (task, sweeper, sender, reader):
+    for t in (task, sweeper, sender, reader, gps):
         if t:
             t.cancel()
 
@@ -153,11 +155,11 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     from app.routers import (audit_log, auth, backups, bills, dashboard, dossier, driver, employees, entries, jobs, legal_entities, purchases, readings,
-                             request_parts, requests_, roles, roster, timesheet, trade, users, vehicles, waybills, ppe, calendar_view, reminders, notifications, announcements, stock, reports, readings_import, map_, control, channels, payroll, attendance, tonnage, hauls, finance, routes, repair_photos, loaders, menu, garbage_pay, costs, chats, push)
+                             request_parts, requests_, roles, roster, timesheet, trade, users, vehicles, waybills, ppe, calendar_view, reminders, notifications, announcements, stock, reports, readings_import, map_, control, channels, payroll, attendance, tonnage, hauls, finance, routes, repair_photos, loaders, menu, garbage_pay, costs, chats, push, tracking)
     from app import resources  # noqa: F401  (описания разделов регистрируются при импорте)
     from app.registry import RESOURCES, build_router, options_router
     for module in (auth, legal_entities, users, roles, employees, vehicles, readings, requests_, waybills, dashboard,
-                   dossier, audit_log, backups, trade, jobs, entries, roster, driver, request_parts, purchases, bills, ppe, timesheet, calendar_view, reminders, notifications, announcements, stock, reports, readings_import, map_, control, channels, payroll, attendance, tonnage, hauls, finance, routes, repair_photos, loaders, menu, garbage_pay, costs, chats, push):
+                   dossier, audit_log, backups, trade, jobs, entries, roster, driver, request_parts, purchases, bills, ppe, timesheet, calendar_view, reminders, notifications, announcements, stock, reports, readings_import, map_, control, channels, payroll, attendance, tonnage, hauls, finance, routes, repair_photos, loaders, menu, garbage_pay, costs, chats, push, tracking):
         app.include_router(module.router, prefix="/api")
     app.include_router(announcements.news, prefix="/api")
     for res in RESOURCES.values():

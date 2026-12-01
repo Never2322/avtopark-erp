@@ -94,6 +94,17 @@ def add_permissions() -> None:
     manifest.write_text(text, encoding="utf-8")
 
 
+KEEP_BRIDGE = "-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }"
+
+
+def keep_js_bridge() -> None:
+    """Выпускная сборка ужимает код (R8): методы, которые зовёт интерфейс (window.KonturAndroid.*), должны уцелеть."""
+    rules = APP / "proguard-rules.pro"
+    text = rules.read_text(encoding="utf-8") if rules.exists() else ""
+    if "JavascriptInterface" not in text:
+        rules.write_text(f"{text.rstrip()}\n\n# мост для интерфейса: window.KonturAndroid\n{KEEP_BRIDGE}\n", encoding="utf-8")
+
+
 def add_firebase() -> bool:
     raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
     if not raw:
@@ -144,6 +155,7 @@ def main() -> int:
             raise PrepareError("нет gen/android: сначала выполните `tauri android init --ci`")
         replace_main_activity()
         add_permissions()
+        keep_js_bridge()
         output("firebase", "true" if add_firebase() else "false")
         output("signed", "true" if add_signing() else "false")
     except PrepareError as e:

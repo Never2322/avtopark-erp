@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   BellRing, Building2, Camera, CalendarCheck, CalendarClock, CalendarDays, ChevronDown, ChevronRight, ClipboardList, DatabaseBackup, Gauge, LayoutDashboard, LogOut, Menu, PencilLine, ScrollText, Search, ShieldCheck,
-  Truck, User as UserIcon, UserCheck, UserCog, Users, UsersRound, Wrench, FolderOpen, NotebookPen, ShoppingCart, ReceiptText, Receipt, Megaphone, Newspaper, Boxes, ArrowLeftRight, BarChart3, FileUp, Hourglass, ListOrdered, MapPin, Recycle, Signpost, CalendarRange, Send, Settings, Wallet, Weight, X, type LucideIcon,
+  Truck, User as UserIcon, UserCheck, UserCog, Users, UsersRound, Wrench, FolderOpen, NotebookPen, ShoppingCart, ReceiptText, Receipt, Megaphone, Newspaper, Boxes, ArrowLeftRight, BarChart3, FileUp, Hourglass, ListOrdered, MapPin, Navigation, Recycle, Signpost, CalendarRange, Send, Settings, Wallet, Weight, X, type LucideIcon,
   PiggyBank, Fuel, Shovel, MessagesSquare, Volume2, VolumeX,
 } from "lucide-react";
 import { ConnectionBar, useOutboxSync } from "./Outbox";
@@ -69,6 +69,7 @@ const NAV: Group[] = [
         { to: "/jobs", label: "Технические задания", icon: CalendarCheck, any: ["jobs.view"], end: true, words: "наряд заявка на день журнал заданий" },
         { to: "/jobs/mine", label: "Мои задания", icon: CalendarCheck, any: ["jobs.view_own"], unless: ["jobs.view"], end: true, words: "наряд на сегодня" },
         { to: "/map", label: "Карта", icon: MapPin, any: ["map.view"], words: "где машины объекты" },
+        { to: "/tracking", label: "Слежение", icon: Navigation, any: ["tracking.view", "users.manage"], words: "gps глонасс автонавикс wialon где машины трек пробег" },
       ]),
       ...withSub("Путевые листы и показания", [
         { to: "/waybills", label: "Путевые листы", icon: ClipboardList, any: ["waybills.view", "waybills.view_own"] },

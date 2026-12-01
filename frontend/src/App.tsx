@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./auth";
 import { Empty, Spinner } from "./ui";
@@ -46,6 +47,8 @@ import { Attendance } from "./pages/Attendance";
 import { TimesheetPrint } from "./pages/TimesheetPrint";
 import { JobsBoard, MyJobs } from "./pages/Jobs";
 import { MapPage } from "./pages/MapPage";
+// слежение тянет библиотеку карты Leaflet — грузим страницу отдельно, только когда её открыли
+const TrackingPage = lazy(() => import("./pages/Tracking").then((m) => ({ default: m.TrackingPage })));
 import { DriverEntries } from "./pages/Entries";
 import { DriverHome } from "./pages/DriverHome";
 import { LoaderHome } from "./pages/LoaderHome";
@@ -107,6 +110,7 @@ export function App() {
         <Route path="weigh-tickets/import" element={<Guard any={["weigh_tickets.create"]}><TonnageImport /></Guard>} />
         <Route path="jobs" element={<Guard any={["jobs.view"]}><JobsBoard /></Guard>} />
         <Route path="map" element={<Guard any={["map.view"]}><MapPage /></Guard>} />
+        <Route path="tracking" element={<Guard any={["tracking.view", "users.manage"]}><Suspense fallback={<Spinner />}><TrackingPage /></Suspense></Guard>} />
         <Route path="jobs/mine" element={<Guard any={["jobs.view_own"]}><MyJobs /></Guard>} />
         <Route path="entries" element={<Guard any={["trips.view_own", "fuel_fills.view_own"]}><DriverEntries /></Guard>} />
         <Route path="entries/feed" element={<Navigate to="/trips" replace />} />

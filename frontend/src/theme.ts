@@ -2,6 +2,7 @@
 // Нежно-голубая, мятная и песочная — варианты светлой: на странице data-theme="light" и data-tint, так действуют все правила светлой темы. Выбор хранится в браузере.
 // Первый кадр рисует маленький скрипт в index.html, чтобы страница не мигала тёмным перед другой темой.
 import { useSyncExternalStore } from "react";
+import { appStatusBar } from "./native";
 
 export type Theme = "dark" | "azure" | "light" | "sky" | "mint" | "sand" | "crimson" | "emerald" | "violet" | "amber";
 /** Светлые варианты: оттенок поверх светлой темы. */
@@ -22,6 +23,7 @@ function apply(t: Theme) {
   document.documentElement.dataset.theme = TINTS.has(t) ? "light" : t;
   if (TINTS.has(t)) document.documentElement.dataset.tint = t; else delete document.documentElement.dataset.tint;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", COLOR[t]);
+  appStatusBar(t === "light" || TINTS.has(t));            // в приложении Android: тёмные значки часов на светлой теме
 }
 
 export function initTheme() {

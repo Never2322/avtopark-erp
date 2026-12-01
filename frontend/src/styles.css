@@ -2545,3 +2545,112 @@ html[data-theme="light"][data-tint="sand"] .login-bg::after { background: linear
 .app-update { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: color-mix(in srgb, var(--mint) 14%, var(--card));
   border-bottom: 1px solid color-mix(in srgb, var(--mint) 45%, transparent); font-size: 13.5px; flex-wrap: wrap; }
 .app-update > span { flex: 1; min-width: 200px; }
+
+/* =====================================================================================================================
+   Чаты: «Информация о группе» (как в Telegram) — участники, фото, файлы, голосовые
+   ===================================================================================================================== */
+.chat-head-who { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: 0; background: none; color: inherit; padding: 4px 6px; margin: -4px -6px;
+  border-radius: 12px; text-align: left; cursor: pointer; font: inherit; }
+.chat-head-who:hover:not(:disabled) { background: var(--hover); }
+.chat-head-who:focus-visible { outline: 2px solid var(--mint); outline-offset: 1px; }
+.chat-info { display: flex; flex-direction: column; gap: 14px; }
+.chat-info-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 6px 0 2px; }
+.chat-info-hero .chat-ava.lg { margin-bottom: 4px; }
+.chat-info-title { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 4px; max-width: 100%; }
+.chat-info-title > span { overflow-wrap: anywhere; }
+.chat-info-rename { display: flex; gap: 6px; width: 100%; max-width: 420px; flex-wrap: wrap; justify-content: center; }
+.chat-info-rename .input { flex: 1 1 200px; }
+.chat-info-phone { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--mint); text-decoration: none; padding: 4px 10px; border-radius: 999px;
+  background: rgba(var(--glow), 0.1); }
+.chat-info-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+.chat-info-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.chat-info-tabs button { flex: 1 0 auto; border: 0; background: none; color: var(--text-2); font: inherit; font-weight: 600; padding: 9px 12px; cursor: pointer;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.chat-info-tabs button:hover { color: var(--text); }
+.chat-info-tabs button.on { color: var(--mint); border-bottom-color: var(--mint); }
+.chat-info-list { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; }
+.chat-member, .chat-info-file { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; color: var(--text); text-decoration: none; }
+.chat-member:hover, .chat-info-file:hover { background: var(--hover); }
+.chat-member-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.chat-member-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
+.chat-member-name > span:first-child { overflow-wrap: anywhere; }
+.chat-member-phone { display: inline-flex; align-items: center; gap: 4px; color: var(--mint); text-decoration: none; width: fit-content; }
+.chat-tag { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
+  display: inline-flex; align-items: center; gap: 3px; }
+.chat-tag.owner { color: var(--mint); border-color: rgba(var(--glow), 0.45); background: rgba(var(--glow), 0.1); }
+.chat-member-remove:hover { color: var(--error); }
+.chat-info-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; max-height: min(52vh, 460px); overflow-y: auto; }
+.chat-info-photos button { border: 0; padding: 0; background: var(--surface); aspect-ratio: 1; border-radius: 8px; overflow: hidden; cursor: zoom-in; }
+.chat-info-photos img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s; }
+.chat-info-photos button:hover img { transform: scale(1.05); }
+.chat-info-file-ico { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--mint); background: rgba(var(--glow), 0.12); }
+.chat-info-voice { padding: 8px; border-radius: 10px; display: flex; flex-direction: column; gap: 4px; }
+.chat-info-voice + .chat-info-voice { border-top: 1px solid var(--border); }
+
+/* =====================================================================================================================
+   Телефон: шапка не залезает под часы и значки (вырез экрана, строка состояния). --safe-top даёт браузер (env)
+   или приложение Android (--native-safe-top, ставит главный экран приложения).
+   ===================================================================================================================== */
+:root { --safe-top: max(env(safe-area-inset-top, 0px), var(--native-safe-top, 0px)); --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-bottom, 0px)); }
+.topbar { height: calc(var(--topbar-h) + var(--safe-top)); padding-top: var(--safe-top); }
+@media (max-width: 900px) {
+  .sidebar { padding-top: calc(16px + var(--safe-top)); padding-bottom: calc(16px + var(--safe-bottom)); }
+  .bell-pop { top: calc(var(--topbar-h) + var(--safe-top) + 6px); }
+  .overlay { padding-top: calc(4vh + var(--safe-top)); padding-bottom: calc(16px + var(--safe-bottom)); }
+}
+.chat-page { height: calc(100dvh - var(--topbar-h) - var(--safe-top) - 48px); }
+@media (max-width: 900px) { .chat-page { height: calc(100dvh - var(--topbar-h) - var(--safe-top) - var(--safe-bottom) - 32px); } }
+.content { padding-bottom: calc(24px + var(--safe-bottom)); }
+@media (max-width: 900px) { .content { padding-bottom: calc(16px + var(--safe-bottom)); } }
+.chat-lightbox { padding-top: calc(20px + var(--safe-top)); padding-bottom: calc(20px + var(--safe-bottom)); }
+.map-canvas { top: calc(var(--topbar-h) + var(--safe-top) + 12px); }
+.login-theme { top: calc(18px + var(--safe-top)); }
+@media (max-width: 900px) { .login-theme { top: calc(14px + var(--safe-top)); } }
+.theme-menu { overflow-y: auto; }
+
+/* Крестик окна: заметная круглая кнопка, а не бледный значок */
+.modal-head .btn.modal-close { flex: none; width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 50%; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border-strong); }
+.modal-head .btn.modal-close svg { width: 18px; height: 18px; stroke-width: 2.4; }
+.modal-head .btn.modal-close:hover { color: #fff; background: var(--error); border-color: var(--error); }
+.modal-head .btn.modal-close:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+
+/* =====================================================================================================================
+   Слежение «Автонавикс»: метки машин, список, трек
+   ===================================================================================================================== */
+.trk-map { z-index: 0; }
+.trk-map .leaflet-container, .trk-map.leaflet-container { background: #dfe6ea; font: inherit; }
+.trk-marker-wrap { background: none; border: 0; }
+.trk-marker { position: absolute; transform: translate(-11px, -11px); display: flex; align-items: center; gap: 4px; pointer-events: auto; cursor: pointer; white-space: nowrap; }
+.trk-dot { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45); position: relative; flex: none; background: #8a94a6; }
+.trk-marker.moving .trk-dot { background: #27ae60; }
+.trk-marker.parked .trk-dot { background: #2f80ed; }
+.trk-marker.offline .trk-dot { background: #f2994a; }
+.trk-arrow { position: absolute; inset: -9px; display: block; }
+.trk-arrow::before { content: ""; position: absolute; left: 50%; top: 0; transform: translateX(-50%); border: 5px solid transparent; border-bottom: 7px solid #1b5e20; border-top: 0; }
+.trk-plate { font-size: 11.5px; font-weight: 700; color: #102030; background: rgba(255, 255, 255, 0.94); padding: 1px 6px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+.trk-marker.active .trk-dot { transform: scale(1.25); box-shadow: 0 0 0 4px rgba(47, 128, 237, 0.35), 0 1px 6px rgba(0, 0, 0, 0.45); }
+.trk-marker.active .trk-plate { background: #102030; color: #fff; }
+.trk-summary { display: flex; gap: 6px; flex-wrap: wrap; }
+.trk-sum { flex: 1 1 0; min-width: 80px; text-align: center; padding: 8px 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); font-size: 12.5px; color: var(--text-2); }
+.trk-sum b { display: block; font-size: 20px; color: var(--text); }
+.trk-sum.moving b { color: #27ae60; } .trk-sum.parked b { color: #2f80ed; } .trk-sum.offline b { color: #f2994a; }
+.trk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: min(60vh, 640px); overflow-y: auto; }
+.trk-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.trk-item:hover { background: var(--hover); }
+.trk-item.on { background: rgba(var(--glow), 0.14); box-shadow: inset 0 0 0 1px rgba(var(--glow), 0.4); }
+.trk-state { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #8a94a6; }
+.trk-state.moving { background: #27ae60; box-shadow: 0 0 0 3px rgba(39, 174, 96, 0.2); } .trk-state.parked { background: #2f80ed; } .trk-state.offline { background: #f2994a; }
+.trk-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.trk-item-main .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trk-item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
+.trk-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.trk-stats div { text-align: center; padding: 8px 4px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+.trk-stats b { display: block; font-size: 18px; }
+.trk-stats span { font-size: 11.5px; color: var(--text-2); }
+.trk-links { max-height: min(48vh, 520px); }
+.trk-links select { max-width: 240px; }
+.trk-links .input.trk-num { width: 96px; min-width: 0; }
+.trk-links td { vertical-align: middle; }
+.trk-warn { color: var(--error); font-size: 12px; }
+.trk-skipped { margin: 0; padding-left: 18px; }

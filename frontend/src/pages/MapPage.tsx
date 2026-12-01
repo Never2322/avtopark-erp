@@ -154,7 +154,7 @@ export function MapPage() {
 
   return (
     <>
-      <PageHeader title="Карта" sub="Поиск адреса и адреса заданий на карте 2ГИС. Слежения за машинами нет" />
+      <PageHeader title="Карта" sub="Поиск адреса и адреса заданий на карте 2ГИС. Где сейчас машины — в разделе «Слежение»" />
       <QueryState q={cfg}>
         {cfg.data && (
           <div className="stack">
