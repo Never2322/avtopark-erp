@@ -2654,3 +2654,27 @@ html[data-theme="light"][data-tint="sand"] .login-bg::after { background: linear
 .trk-links td { vertical-align: middle; }
 .trk-warn { color: var(--error); font-size: 12px; }
 .trk-skipped { margin: 0; padding-left: 18px; }
+
+/* ---- Чаты: кто пишет в общем чате (аватар и имя своим цветом), закреплённые чаты, фото группы ---- */
+.chat-msg.who { gap: 8px; }
+.chat-msg-ava { width: 32px; flex: none; align-self: flex-end; }
+.chat-msg-ava .chat-ava { box-shadow: none; }
+.chat-msg.who .chat-author { display: block; font-size: 13px; font-weight: 650; margin-bottom: 2px; line-height: 1.3; }
+.chat-msg.who.cont .chat-bubble { border-radius: 14px; }
+.chat-row { position: relative; }
+.chat-pin-mark { flex: none; color: var(--text-3, var(--text-2)); transform: rotate(45deg); }
+.chat-row-pin { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: none; place-items: center; width: 28px; height: 28px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text-2); cursor: pointer; }
+.chat-row-pin:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+@media (hover: hover) { .chat-row:hover .chat-row-pin { display: grid; } .chat-row:hover .chat-when { visibility: hidden; } }
+.chat-row-pin:focus-visible { display: grid; }
+.chat-info-photo { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.chat-info-photo .pf-photo { cursor: pointer; border: 0; }
+.chat-info-photo-cam { position: absolute; right: 2px; bottom: 2px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--mint); color: var(--mint-ink); border: 2px solid var(--card); }
+.chat-info-photo-drop { font-size: 12px; padding: 2px 8px; min-height: 0; }
+
+/* ---- Эмодзи рядом с полем (объявления) ---- */
+.with-emoji { display: flex; gap: 6px; align-items: flex-start; }
+.with-emoji > .input { flex: 1; min-width: 0; }
+.chat-emoji.below { bottom: auto; top: calc(100% + 6px); left: auto; right: 0; }

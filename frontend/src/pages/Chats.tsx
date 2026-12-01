@@ -4,16 +4,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BellRing, Check, CheckCheck, Crown, Download, FileText, Image as ImageIcon, Info, Lock, LogOut, Mic, Pause, Pencil, Phone, Play, UserRound, UserMinus, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Smile, Trash2, UserPlus, Users, X } from "lucide-react";
+import { ArrowLeft, BellRing, Camera, Check, CheckCheck, Crown, Download, FileText, Image as ImageIcon, Info, Lock, LogOut, Mic, Pause, Pencil, Phone, Pin, PinOff, Play, UserRound, UserMinus, MessageSquarePlus, MessagesSquare, Paperclip, Search, SendHorizontal, Trash2, UserPlus, Users, X } from "lucide-react";
 import { api, errorText, get, post, put, upload, apiUrl } from "../api";
 import { fmtSize } from "../format";
 import { playSound } from "../sound";
 import { enablePush, pushState } from "../push";
 import { Ava, ProfileModal, useMyProfile } from "../components/ProfileEditor";
+import { EmojiButton, insertAt } from "../components/EmojiPicker";
 import { Alert, Button, Empty, Field, Modal, Spinner, useToast } from "../ui";
 
 type ChatFile = { id: number; name: string; size: number; type: string; image: boolean; width: number | null; height: number | null; voice?: boolean; duration_ms?: number | null };
-type Msg = { id: number; author_id: number | null; author: string; mine: boolean; text: string; deleted: boolean; created_at: string; files: ChatFile[] };
+type Msg = { id: number; author_id: number | null; author: string; author_avatar?: boolean; mine: boolean; text: string; deleted: boolean; created_at: string; files: ChatFile[] };
 
 const MAX_FILES = 10;
 const MAX_FILE = 10 * 1024 * 1024;
@@ -24,23 +25,20 @@ const mmss = (ms: number) => { const t = Math.max(0, Math.round(ms / 1000)); ret
 const VOICE_MAX_MS = 5 * 60 * 1000;                     // запись останавливается сама через 5 минут
 const filesLabel = (files: ChatFile[]) => files[0]?.voice ? `🎤 Голосовое ${mmss(files[0].duration_ms ?? 0)}` : (files.every((f) => f.image) ? (files.length > 1 ? `📷 Фото: ${files.length}` : "📷 Фото") : `📎 ${files.length > 1 ? `Файлов: ${files.length}` : files[0].name}`);
 
-// эмодзи по группам: самые нужные в рабочей переписке сверху
-const EMOJI: { title: string; list: string }[] = [
-  { title: "Часто", list: "👍 👌 🙏 ✅ ❌ ⚠️ 🔥 💪 👏 🤝 😀 😂 😉 😊 😍 🤔 😅 😢 😡 🙂" },
-  { title: "Смайлы", list: "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 😎 🤓 🧐 🤨 😐 😑 😶 🙄 😏 😬 😌 😔 😪 😴 😷 🤒 🤕 🤢 🥵 🥶 😵 🤯 🥳 😕 😟 😮 😲 😳 🥺 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 👻 💀 🤖" },
-  { title: "Жесты", list: "👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 👋 🤝 🙏 👏 🙌 💪 ✍️ 🫡 🤷 🤦 🙋 🙅 🙆" },
-  { title: "Работа", list: "🚛 🚚 🚜 🚗 🚙 🚌 🛻 ⛽ 🛞 🔧 🔨 🛠️ ⚙️ 🔩 🧰 🪛 🧯 🚧 🦺 ⛑️ 🗑️ ♻️ 📦 📋 📝 📄 📊 📈 📅 ⏰ ⏱️ 💰 💵 💳 🧾 📞 📱 💻 🖨️ 📷 🔑 🔒" },
-  { title: "Знаки", list: "✅ ☑️ ✔️ ❌ ❗ ❓ ⚠️ ⛔ 🚫 ⭐ 🌟 ✨ 🔥 💯 💡 🔔 📌 📍 🎉 🎊 🎁 🏆 🥇 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ➕ ➖ ➡️ ⬅️ ⬆️ ⬇️ 🔄" },
-  { title: "Погода и еда", list: "☀️ 🌤️ ⛅ ☁️ 🌧️ ⛈️ 🌨️ ❄️ ☃️ 🌬️ 🌫️ 🌈 ☔ 🎄 🎅 ☕ 🍵 🥤 🍔 🍕 🌭 🥪 🍞 🍎 🍰 🍫" },
-];
-type ChatRow = { id: number; is_group: boolean; title: string; members: number; unread: number; last: Msg | null; updated_at: string; avatar_user_id: number | null };
+type ChatRow = { id: number; is_group: boolean; title: string; members: number; unread: number; last: Msg | null; updated_at: string; avatar_user_id: number | null; group_avatar: number | null; pinned: boolean };
 type Member = { user_id: number; name: string; me: boolean; phone: string; avatar: boolean; position: string; owner: boolean; joined_at: string | null };
 type Head = { id: number; is_group: boolean; title: string; can_write: boolean; can_manage: boolean; avatar_user_id: number | null; phone: string;
+  pinned: boolean; group_avatar: number | null;
   position: string; created_at: string | null; created_by: string; members: Member[] };
 type MediaItem = ChatFile & { message_id: number; author: string; created_at: string };
 type Person = { user_id: number; name: string; position: string; phone: string; avatar: boolean };
 
 const POLL_MS = 4000;
+/** Адрес фото общего чата (номер файла — чтобы после смены фото браузер не показывал старое). */
+const groupPhoto = (chatId: number, file: number | null) => (file ? apiUrl(`/chats/${chatId}/avatar?v=${file}`) : null);
+// цвет имени автора в общем чате: у каждого свой и всегда один и тот же, как в Telegram
+const NAME_COLORS = ["#e5737f", "#f0a35b", "#b38cf5", "#5fbf73", "#4fb3d9", "#5d9cf5", "#e57ab8", "#d0b048"];
+const nameColor = (uid: number | null) => NAME_COLORS[Math.abs(uid ?? 0) % NAME_COLORS.length];
 const time = (iso: string) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 const dayKey = (iso: string) => new Date(iso).toDateString();
 function dayLabel(iso: string) {
@@ -69,6 +67,7 @@ export function Chats() {
   const [editProfile, setEditProfile] = useState(false);
   const needPhone = !!me.data && !me.data.phone;
   const rows = (list.data?.items ?? []).filter((c) => !q.trim() || c.title.toLowerCase().includes(q.trim().toLowerCase()));
+  const togglePin = usePin();
 
   return (
     <div className={`chat-page ${chatId ? "has-open" : ""}`}>
@@ -94,10 +93,11 @@ export function Chats() {
           {list.isLoading ? <Spinner /> : list.error ? <Alert tone="error">{errorText(list.error)}</Alert> : rows.length === 0 ? (
             <Empty icon={MessagesSquare} title={q ? "Ничего не нашлось" : "Чатов пока нет"}>{!q && "Нажмите «Написать» и выберите человека — ему придёт сообщение."}</Empty>
           ) : rows.map((c) => (
-            <Link key={c.id} to={`/chats/${c.id}`} className={`chat-row ${c.id === chatId ? "on" : ""} ${c.unread ? "unread" : ""}`}>
-              <Ava name={c.title} group={c.is_group} userId={c.avatar_user_id} ver={profileVer} />
+            <Link key={c.id} to={`/chats/${c.id}`} className={`chat-row ${c.id === chatId ? "on" : ""} ${c.unread ? "unread" : ""} ${c.pinned ? "pinned" : ""}`}
+              onContextMenu={(e) => { e.preventDefault(); void togglePin(c.id, !c.pinned); }}>
+              <Ava name={c.title} group={c.is_group} userId={c.avatar_user_id} ver={profileVer} groupPhoto={groupPhoto(c.id, c.group_avatar)} />
               <span className="chat-row-main">
-                <span className="chat-row-top"><strong>{c.title}</strong><span className="chat-when">{shortWhen(c.last?.created_at ?? c.updated_at)}</span></span>
+                <span className="chat-row-top"><strong>{c.title}</strong>{c.pinned && <Pin size={12} className="chat-pin-mark" aria-label="Закреплён" />}<span className="chat-when">{shortWhen(c.last?.created_at ?? c.updated_at)}</span></span>
                 <span className="chat-row-bottom">
                   <span className="chat-preview">
                     {c.last ? <>{c.last.mine ? "Вы: " : c.is_group && c.last.author ? `${c.last.author.split(" ")[0]}: ` : ""}{c.last.deleted ? <i>сообщение удалено</i> : c.last.text || (c.last.files?.length ? filesLabel(c.last.files) : "")}</> : <i>сообщений пока нет</i>}
@@ -105,6 +105,10 @@ export function Chats() {
                   {c.unread > 0 && <span className="count" title="Непрочитанные">{c.unread}</span>}
                 </span>
               </span>
+              <button type="button" className="chat-row-pin" title={c.pinned ? "Открепить" : "Закрепить вверху списка"} aria-label={c.pinned ? `Открепить: ${c.title}` : `Закрепить: ${c.title}`}
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); void togglePin(c.id, !c.pinned); }}>
+                {c.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+              </button>
             </Link>
           ))}
         </div>
@@ -138,7 +142,6 @@ function ChatView({ id }: { id: number }) {
   const [picked, setPicked] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [viewing, setViewing] = useState<ChatFile | null>(null);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const rec = useVoiceRecorder();
   const sendVoice = async () => {
@@ -266,14 +269,8 @@ function ChatView({ id }: { id: number }) {
   };
 
   // эмодзи вставляется туда, где стоит курсор
-  const putEmoji = (e: string) => {
-    const el = textRef.current;
-    const start = el?.selectionStart ?? text.length, end = el?.selectionEnd ?? text.length;
-    const next = text.slice(0, start) + e + text.slice(end);
-    if (next.length > 2000) return;
-    setText(next);
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(start + e.length, start + e.length); });
-  };
+  const putEmoji = (e: string) => { const next = insertAt(textRef.current, text, e, 2000); if (next !== null) setText(next); };
+  const togglePin = usePin();
 
   const remove = async (m: Msg) => {
     if (!window.confirm("Удалить это сообщение? Собеседник увидит отметку «Сообщение удалено».")) return;
@@ -297,7 +294,7 @@ function ChatView({ id }: { id: number }) {
         <Link to="/chats" className="btn ghost icon-btn chat-back" aria-label="К списку чатов"><ArrowLeft size={18} /></Link>
         <button type="button" className="chat-head-who" onClick={() => setInfo(true)} disabled={!h}
           title={h?.is_group ? "Участники, фото и файлы чата" : "Профиль, фото и файлы"}>
-          <Ava name={h?.title ?? ""} group={h?.is_group} userId={h?.avatar_user_id} />
+          <Ava name={h?.title ?? ""} group={h?.is_group} userId={h?.avatar_user_id} groupPhoto={h ? groupPhoto(h.id, h.group_avatar) : null} />
           <span className="chat-head-title">
             <strong>{h?.title ?? "…"}</strong>
             {h && !h.is_group && <span className="muted small">{[h.position, h.phone].filter(Boolean).join(" · ") || "Профиль, фото и файлы"}</span>}
@@ -307,6 +304,8 @@ function ChatView({ id }: { id: number }) {
         {h && !h.is_group && h.phone && (
           <a className="btn ghost icon-btn" href={telHref(h.phone)} aria-label={`Позвонить: ${h.phone}`} title={`Позвонить: ${h.phone}`}><Phone size={17} /></a>
         )}
+        {h && <Button size="sm" variant="ghost" icon={h.pinned ? PinOff : Pin} onClick={() => void togglePin(h.id, !h.pinned)}
+          aria-label={h.pinned ? "Открепить чат" : "Закрепить чат"} title={h.pinned ? "Открепить" : "Закрепить вверху списка"} />}
         {h?.is_group && <Button size="sm" icon={UserPlus} onClick={() => setAdding(true)} className="hide-sm">Добавить</Button>}
         {h && <Button size="sm" variant="ghost" icon={Info} onClick={() => setInfo(true)} aria-label="Информация о чате" title="Информация о чате" />}
       </header>
@@ -322,12 +321,18 @@ function ChatView({ id }: { id: number }) {
             const prev = msgs[i - 1];
             const newDay = !prev || dayKey(prev.created_at) !== dayKey(m.created_at);
             const sameAuthor = !newDay && prev && prev.author_id === m.author_id;
+            const next = msgs[i + 1];
+            const lastOfRun = !next || next.author_id !== m.author_id || dayKey(next.created_at) !== dayKey(m.created_at);
+            const showWho = !!h?.is_group && !m.mine;
             return (
               <div key={m.id}>
                 {newDay && <div className="chat-day"><span>{dayLabel(m.created_at)}</span></div>}
-                <div className={`chat-msg ${m.mine ? "mine" : ""} ${sameAuthor ? "cont" : ""}`}>
+                <div className={`chat-msg ${m.mine ? "mine" : ""} ${sameAuthor ? "cont" : ""} ${showWho ? "who" : ""}`}>
+                  {showWho && (lastOfRun
+                    ? <span className="chat-msg-ava" title={m.author}><Ava name={m.author} userId={m.author_avatar ? m.author_id : null} size="sm" /></span>
+                    : <span className="chat-msg-ava" aria-hidden />)}
                   <div className="chat-bubble">
-                    {h?.is_group && !m.mine && !sameAuthor && <span className="chat-author">{m.author}</span>}
+                    {showWho && !sameAuthor && <span className="chat-author" style={{ color: nameColor(m.author_id) }}>{m.author}</span>}
                     {!m.deleted && m.files?.some((f) => f.image) && (
                       <div className={`chat-photos n${Math.min(m.files.filter((f) => f.image).length, 3)}`}>
                         {m.files.filter((f) => f.image).map((f) => (
@@ -383,10 +388,7 @@ function ChatView({ id }: { id: number }) {
       <form className="chat-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
         <button type="button" className="btn ghost icon-btn chat-tool" onClick={() => fileInput.current?.click()} aria-label="Приложить файл или фото" title="Приложить файл или фото (можно перетащить в чат или вставить Ctrl+V)"><Paperclip size={19} /></button>
-        <div className="chat-emoji-wrap">
-          <button type="button" className={`btn ghost icon-btn chat-tool ${emojiOpen ? "on" : ""}`} onClick={() => setEmojiOpen((v) => !v)} aria-label="Эмодзи" aria-expanded={emojiOpen} title="Эмодзи"><Smile size={19} /></button>
-          {emojiOpen && <EmojiPanel onPick={putEmoji} onClose={() => setEmojiOpen(false)} />}
-        </div>
+        <EmojiButton onPick={putEmoji} />
         <textarea ref={textRef} className="input" rows={1} placeholder={picked.length ? "Подпись (можно не писать)…" : "Сообщение…"} title="Enter — отправить, Shift+Enter — новая строка" aria-label="Сообщение" value={text} maxLength={2000}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => { const fs = Array.from(e.clipboardData.files); if (fs.length) { e.preventDefault(); addFiles(fs); } }}
@@ -474,7 +476,9 @@ function ChatInfo({ head: h, onClose, onAdd, onLeave, onView }: {
     <Modal title={h.is_group ? "Информация о группе" : "Информация о собеседнике"} onClose={onClose}>
       <div className="chat-info">
         <div className="chat-info-hero">
-          <Ava name={h.title} group={h.is_group} userId={h.avatar_user_id} size="lg" />
+          {h.is_group && h.can_manage ? (
+            <GroupPhoto head={h} onChanged={refresh} />
+          ) : <Ava name={h.title} group={h.is_group} userId={h.avatar_user_id} size="lg" groupPhoto={groupPhoto(h.id, h.group_avatar)} />}
           {renaming !== null ? (
             <form className="chat-info-rename" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
               <input className="input" autoFocus value={renaming} maxLength={80} aria-label="Название чата" onChange={(e) => setRenaming(e.target.value)} />
@@ -585,6 +589,49 @@ function ChatInfo({ head: h, onClose, onAdd, onLeave, onView }: {
   );
 }
 
+/** Закрепить или открепить чат: список и шапка обновляются сразу. */
+function usePin() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  return async (chatId: number, pinned: boolean) => {
+    try {
+      await put(`/chats/${chatId}/pin`, { pinned });
+      qc.invalidateQueries({ queryKey: ["chats"] }); qc.invalidateQueries({ queryKey: ["chat", chatId] });
+      toast.success(pinned ? "Чат закреплён вверху списка" : "Чат откреплён");
+    } catch (e) { toast.error(errorText(e)); }
+  };
+}
+
+/** Фото общего чата: нажать на круг — выбрать картинку; рядом — убрать фото. */
+function GroupPhoto({ head: h, onChanged }: { head: Head; onChanged: () => void }) {
+  const toast = useToast();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { toast.error("Выберите картинку: JPG, PNG или WebP"); return; }
+    if (file.size > MAX_FILE) { toast.error("Картинка больше 10 МБ"); return; }
+    setBusy(true);
+    try { const form = new FormData(); form.append("file", file, file.name); await upload(`/chats/${h.id}/avatar`, form); onChanged(); toast.success("Фото чата обновлено"); }
+    catch (e) { toast.error(errorText(e)); } finally { setBusy(false); }
+  };
+  const drop = async () => {
+    setBusy(true);
+    try { await api("DELETE", `/chats/${h.id}/avatar`); onChanged(); } catch (e) { toast.error(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="chat-info-photo">
+      <button type="button" className={`pf-photo ${busy ? "busy" : ""}`} onClick={() => input.current?.click()} disabled={busy}
+        title={h.group_avatar ? "Сменить фото чата" : "Поставить фото чата"} aria-label={h.group_avatar ? "Сменить фото чата" : "Поставить фото чата"}>
+        <Ava name={h.title} group userId={null} size="lg" groupPhoto={groupPhoto(h.id, h.group_avatar)} />
+        <span className="chat-info-photo-cam" aria-hidden><Camera size={15} /></span>
+      </button>
+      {h.group_avatar && <button type="button" className="btn ghost small chat-info-photo-drop" onClick={drop} disabled={busy}>Убрать фото</button>}
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+    </div>
+  );
+}
+
 function usePeople() {
   return useQuery({ queryKey: ["chat-people"], queryFn: () => get<{ items: Person[] }>("/chats/people"), staleTime: 60_000 });
 }
@@ -662,29 +709,6 @@ function AddPeople({ chatId, exclude, onClose }: { chatId: number; exclude: numb
       {people.isLoading ? <Spinner /> : <PeoplePicker people={list} picked={picked}
         onToggle={(uid) => setPicked((s) => { const n = new Set(s); if (n.has(uid)) n.delete(uid); else n.add(uid); return n; })} />}
     </Modal>
-  );
-}
-
-/** Панель эмодзи: группы вкладками, закрывается кликом мимо или Esc. */
-function EmojiPanel({ onPick, onClose }: { onPick: (e: string) => void; onClose: () => void }) {
-  const [tab, setTab] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const out = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node) && !(e.target as HTMLElement).closest(".chat-emoji-wrap")) onClose(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("mousedown", out);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc); };
-  }, [onClose]);
-  return (
-    <div className="chat-emoji" ref={ref} role="dialog" aria-label="Эмодзи">
-      <div className="chat-emoji-tabs">
-        {EMOJI.map((g, i) => <button key={g.title} type="button" className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{g.title}</button>)}
-      </div>
-      <div className="chat-emoji-grid">
-        {EMOJI[tab].list.split(" ").filter(Boolean).map((e, i) => <button key={i} type="button" onClick={() => onPick(e)} aria-label={e}>{e}</button>)}
-      </div>
-    </div>
   );
 }
 

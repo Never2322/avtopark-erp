@@ -1,5 +1,5 @@
 // Объявления сотрудникам: список, новое объявление, карточка с тем, кто прочитал и кто ответил, переписка с каждым адресатом.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, CheckCheck, Lock, LockOpen, Megaphone, MessageSquare, Plus, Send } from "lucide-react";
@@ -9,6 +9,7 @@ import { useEntityParam, useUrlState } from "../hooks";
 import { fmtDateTime } from "../format";
 import { Alert, Badge, Button, Card, ConfirmModal, Empty, Field, Modal, NotFound, PageHeader, Pagination, QueryState, Table, Tabs, useForm, useToast } from "../ui";
 import { useNotifSummary } from "../components/Bell";
+import { EmojiButton, insertAt } from "../components/EmojiPicker";
 
 interface Row {
   id: number; title: string; author: string; created_at: string; closed: boolean; archived: boolean; archive_reason: string; audience_label: string;
@@ -91,6 +92,8 @@ function NewAnnouncement({ onClose, onDone }: { onClose: () => void; onDone: (id
   const eid = Number(f.values.legal_entity_id) || 0;
   const aud = useQuery({ queryKey: ["announcements", "audience", eid], queryFn: () => get<Audience>("/announcements/audience", { legal_entity_id: eid }), enabled: eid > 0 });
   const [filter, setFilter] = useState("");
+  const titleRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const [top, setTop] = useState("");                                // общая ошибка: не про конкретное поле (или про скрытое)
   const people = (aud.data?.people ?? []).filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const drivers = (aud.data?.people ?? []).filter((p) => p.is_driver).length;
@@ -122,10 +125,16 @@ function NewAnnouncement({ onClose, onDone }: { onClose: () => void; onDone: (id
           </Field>
         )}
         <Field label="Заголовок" error={f.errors.title}>
-          <input className="input" value={f.values.title} maxLength={120} onChange={(e) => f.set("title", e.target.value)} placeholder="Например: выход на вывоз снега в субботу" />
+          <div className="with-emoji">
+            <input ref={titleRef} className="input" value={f.values.title} maxLength={120} onChange={(e) => f.set("title", e.target.value)} placeholder="Например: выход на вывоз снега в субботу" />
+            <EmojiButton below title="Эмодзи в заголовок" onPick={(e) => { const v = insertAt(titleRef.current, f.values.title, e, 120); if (v !== null) f.set("title", v); }} />
+          </div>
         </Field>
         <Field label="Текст" error={f.errors.body} hint="Можно оставить пустым, если хватает заголовка">
-          <textarea className="input" style={{ minHeight: 120 }} maxLength={3000} value={f.values.body} onChange={(e) => f.set("body", e.target.value)} />
+          <div className="with-emoji">
+            <textarea ref={bodyRef} className="input" style={{ minHeight: 120 }} maxLength={3000} value={f.values.body} onChange={(e) => f.set("body", e.target.value)} />
+            <EmojiButton below title="Эмодзи в текст" onPick={(e) => { const v = insertAt(bodyRef.current, f.values.body, e, 3000); if (v !== null) f.set("body", v); }} />
+          </div>
         </Field>
         <fieldset className="radio-set">
           <legend className="label">Кому</legend>

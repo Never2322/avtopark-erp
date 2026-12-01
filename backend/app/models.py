@@ -1642,6 +1642,7 @@ class Chat(Base):
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
     last_message_at: Mapped[dt.datetime | None] = mapped_column(TS)
+    avatar_file_id: Mapped[int | None] = mapped_column(ForeignKey("stored_files.id"))           # аватар общего чата
 
 
 class ChatMember(Base):
@@ -1652,6 +1653,7 @@ class ChatMember(Base):
     last_read_id: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     joined_at: Mapped[dt.datetime] = mapped_column(TS, server_default=func.now())
     left_at: Mapped[dt.datetime | None] = mapped_column(TS)
+    pinned_at: Mapped[dt.datetime | None] = mapped_column(TS)                                     # закреплён ли чат у этого участника
 
 
 class ChatMessage(Base):

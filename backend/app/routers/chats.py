@@ -179,9 +179,16 @@ def files_of(db: Session, message_ids) -> dict[int, list[dict]]:
     return out
 
 
-def message_out(m: ChatMessage, me: int, names: dict[int, str], files: dict[int, list[dict]] | None = None) -> dict:
+def with_avatar(db: Session, ids) -> set[int]:
+    """У кого из людей есть аватар (чтобы страница не просила картинку, которой нет)."""
+    return {u for u, info in profiles(db, ids).items() if info.get("avatar")}
+
+
+def message_out(m: ChatMessage, me: int, names: dict[int, str], files: dict[int, list[dict]] | None = None,
+                avatars: set[int] | None = None) -> dict:
     deleted = m.deleted_at is not None
     return {"id": m.id, "author_id": m.author_id, "author": names.get(m.author_id, "") if m.author_id else "Удалённый пользователь",
+            "author_avatar": bool(m.author_id and m.author_id in (avatars or set())),
             "mine": m.author_id == me, "text": "" if deleted else m.text, "deleted": deleted, "created_at": m.created_at.isoformat(),
             "files": [] if deleted else (files or {}).get(m.id, [])}
 
@@ -208,9 +215,13 @@ def unread_by_chat(db: Session, me: int) -> dict[int, int]:
 
 @router.get("")
 def my_chats(p: Principal = Depends(current), db: Session = Depends(get_db)):
-    chats = list(db.scalars(select(Chat).join(ChatMember, ChatMember.chat_id == Chat.id)
-                            .where(ChatMember.user_id == p.id, ChatMember.left_at.is_(None))
-                            .order_by(func.coalesce(Chat.last_message_at, Chat.created_at).desc(), Chat.id.desc())))
+    # закреплённые — сверху (в том порядке, в каком закрепляли), дальше по последнему сообщению
+    rows = db.execute(select(Chat, ChatMember.pinned_at).join(ChatMember, ChatMember.chat_id == Chat.id)
+                      .where(ChatMember.user_id == p.id, ChatMember.left_at.is_(None))
+                      .order_by(ChatMember.pinned_at.is_(None), ChatMember.pinned_at,
+                                func.coalesce(Chat.last_message_at, Chat.created_at).desc(), Chat.id.desc())).all()
+    chats = [c for c, _ in rows]
+    pinned = {c.id for c, at in rows if at is not None}
     ids = [c.id for c in chats]
     members = members_of(db, ids)
     last: dict[int, ChatMessage] = {}
@@ -228,6 +239,7 @@ def my_chats(p: Principal = Depends(current), db: Session = Depends(get_db)):
         items.append({"id": c.id, "is_group": c.is_group, "title": title_of(c, members[c.id], p.id, names),
                       "members": len(members[c.id]), "unread": unread.get(c.id, 0),
                       "avatar_user_id": other_of.get(c.id) if other_of.get(c.id) and prof.get(other_of[c.id], {}).get("avatar") else None,
+                      "group_avatar": c.avatar_file_id if c.is_group else None, "pinned": c.id in pinned,
                       "last": message_out(lm, p.id, names, files) if lm else None,
                       "updated_at": (c.last_message_at or c.created_at).isoformat()})
     return {"items": items, "unread": sum(unread.values())}
@@ -444,7 +456,7 @@ def can_manage(chat: Chat, me: int, members: list[int]) -> bool:
 
 @router.get("/{chat_id}")
 def chat_head(chat_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
-    chat, _ = membership(db, p, chat_id)
+    chat, mine = membership(db, p, chat_id)
     members = members_of(db, [chat.id])[chat.id]
     names = user_names(db, set(members) | {chat.created_by_id})
     prof = profiles(db, set(members))
@@ -461,7 +473,8 @@ def chat_head(chat_id: int, p: Principal = Depends(current), db: Session = Depen
              "joined_at": joined[u].isoformat() if joined.get(u) else None} for u in members]
     rows.sort(key=lambda r: (not r["owner"], not r["me"], r["name"].lower()))   # создатель и вы — сверху, дальше по алфавиту
     return {"id": chat.id, "is_group": chat.is_group, "title": title_of(chat, members, p.id, names), "can_write": can_write,
-            "can_manage": can_manage(chat, p.id, members),
+            "can_manage": can_manage(chat, p.id, members), "pinned": mine.pinned_at is not None,
+            "group_avatar": chat.avatar_file_id if chat.is_group else None,
             "created_at": chat.created_at.isoformat() if chat.created_at else None,
             "created_by": names.get(chat.created_by_id, "") if chat.created_by_id else "",
             "avatar_user_id": others[0] if not chat.is_group and others and prof.get(others[0], {}).get("avatar") else None,
@@ -484,6 +497,68 @@ def rename(chat_id: int, body: TitleIn, p: Principal = Depends(current), db: Ses
     chat.title = clean(body.title, TITLE_MAX, "название чата", "title")
     db.commit()
     return {"ok": True, "title": chat.title}
+
+
+PIN_MAX = 10
+
+
+class PinIn(BaseModel):
+    pinned: bool = True
+
+
+@router.put("/{chat_id}/pin")
+def pin(chat_id: int, body: PinIn, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Закрепить чат вверху своего списка (или открепить). У каждого участника — свои закреплённые, не больше 10."""
+    _, me = membership(db, p, chat_id)
+    if body.pinned and me.pinned_at is None:
+        count = db.scalar(select(func.count()).select_from(ChatMember)
+                          .where(ChatMember.user_id == p.id, ChatMember.left_at.is_(None), ChatMember.pinned_at.is_not(None))) or 0
+        if count >= PIN_MAX:
+            raise fail(422, "too_many_pins", f"Закрепить можно не больше {PIN_MAX} чатов: открепите какой-нибудь")
+        me.pinned_at = utcnow()
+    elif not body.pinned:
+        me.pinned_at = None
+    db.commit()
+    return {"pinned": me.pinned_at is not None}
+
+
+@router.post("/{chat_id}/avatar")
+def upload_group_avatar(chat_id: int, file: UploadFile = File(...), p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Фото общего чата. Ставит тот, кто может переименовать чат (создатель; если он вышел — любой участник)."""
+    chat, _ = membership(db, p, chat_id)
+    if not chat.is_group:
+        raise fail(422, "direct", "У личного чата фото — это фото собеседника")
+    if not can_manage(chat, p.id, members_of(db, [chat.id])[chat.id]):
+        raise fail(403, "not_owner", "Сменить фото чата может только его создатель")
+    f = filesvc.prepare(file.filename, file.file.read(filesvc.MAX_FILE_BYTES + 1), images_only=True)
+    sf = StoredFile(sha256=f.sha256, size_bytes=len(f.data), content_type=f.content_type, original_name=f.name, width=f.width, height=f.height,
+                    data=f.data, thumb=f.thumb, uploaded_by_id=p.id)
+    db.add(sf)
+    db.flush()
+    chat.avatar_file_id = sf.id
+    db.commit()
+    return {"group_avatar": chat.avatar_file_id}
+
+
+@router.delete("/{chat_id}/avatar")
+def remove_group_avatar(chat_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    chat, _ = membership(db, p, chat_id)
+    if not chat.is_group or not can_manage(chat, p.id, members_of(db, [chat.id])[chat.id]):
+        raise fail(403, "not_owner", "Убрать фото чата может только его создатель")
+    chat.avatar_file_id = None
+    db.commit()
+    return {"group_avatar": None}
+
+
+@router.get("/{chat_id}/avatar")
+def group_avatar(chat_id: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Фото общего чата — только участникам."""
+    chat, _ = membership(db, p, chat_id)
+    sf = db.get(StoredFile, chat.avatar_file_id) if chat.avatar_file_id else None
+    if sf is None:
+        raise fail(404, "not_found", "Фото нет")
+    return Response(content=sf.thumb or sf.data, media_type="image/jpeg" if sf.thumb else sf.content_type,
+                    headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
 
 
 MEDIA_KINDS = {"photo", "file", "voice"}
@@ -533,7 +608,8 @@ def messages(chat_id: int, after_id: int = 0, before_id: int | None = None, p: P
     read = db.scalar(select(func.max(ChatMember.last_read_id)).where(ChatMember.chat_id == chat.id, ChatMember.user_id != p.id,
                                                                      ChatMember.left_at.is_(None))) or 0
     files = files_of(db, [m.id for m in rows])
-    return {"items": [message_out(m, p.id, names, files) for m in rows], "has_more": more, "read_upto": int(read)}
+    avatars = with_avatar(db, {m.author_id for m in rows})
+    return {"items": [message_out(m, p.id, names, files, avatars) for m in rows], "has_more": more, "read_upto": int(read)}
 
 
 @router.post("/{chat_id}/messages", status_code=201)

@@ -14,12 +14,17 @@ export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slic
 export const useMyProfile = () => useQuery({ queryKey: ["chat-profile"], queryFn: () => get<Profile>("/chats/me/profile"), staleTime: 60_000 });
 
 /** Аватар: фото из профиля или первые буквы имени. ver — чтобы после смены фото браузер взял новое. */
-export function Ava({ name, userId, group, size, ver }: { name: string; userId?: number | null; group?: boolean; size?: "xs" | "sm" | "lg" | "xl"; ver?: number }) {
+export function Ava({ name, userId, group, size, ver, groupPhoto }: {
+  name: string; userId?: number | null; group?: boolean; size?: "xs" | "sm" | "lg" | "xl"; ver?: number;
+  /** фото общего чата: адрес картинки (если поставлено) */
+  groupPhoto?: string | null;
+}) {
   const [broken, setBroken] = useState<string | null>(null);
-  const src = userId ? apiUrl(`/chats/avatar/${userId}${ver ? `?v=${ver}` : ""}`) : null;
+  const src = group ? groupPhoto ?? null : userId ? apiUrl(`/chats/avatar/${userId}${ver ? `?v=${ver}` : ""}`) : null;
   return (
     <span className={`chat-ava ${group ? "group" : ""} ${size ?? ""}`} aria-hidden>
-      {group ? <Users size={size === "sm" || size === "xs" ? 14 : 17} /> : src && broken !== src
+      {src && broken !== src ? <img src={src} alt="" onError={() => setBroken(src)} />
+        : group ? <Users size={size === "sm" || size === "xs" ? 14 : size === "lg" || size === "xl" ? 30 : 17} /> : src && broken !== src
         ? <img src={src} alt="" onError={() => setBroken(src)} />
         : initials(name)}
     </span>

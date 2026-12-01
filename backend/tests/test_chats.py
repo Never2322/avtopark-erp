@@ -215,3 +215,43 @@ def test_group_info_members_media_and_owner_rights(world, make_client):
 
     direct = drv.post("/chats/direct", {"user_id": uid("dir_a")}).json()["id"]
     assert drv.call("PUT", f"/chats/{direct}", json={"title": "x"}).status_code == 422
+
+
+def test_author_avatar_group_photo_and_pins(world, make_client):
+    """Кто пишет (есть ли аватар у автора), фото общего чата (ставит создатель, видят участники), закреплённые чаты — у каждого свои."""
+    from tests.test_dossier import png
+    d, drv, mech = make_client("dir_a"), make_client("drv1"), make_client("mech_a")
+    phone(d, drv, mech)
+    assert drv.call("POST", "/chats/me/avatar", files={"file": ("me.png", png(), "image/png")}).status_code == 200
+    cid = d.post("/chats/group", {"title": "Ремонт", "user_ids": [uid("drv1"), uid("mech_a")]}).json()["id"]
+    drv.post(f"/chats/{cid}/messages", {"text": "Машина готова"})
+    mech.post(f"/chats/{cid}/messages", {"text": "Принял"})
+    got = {m["text"]: m["author_avatar"] for m in d.get(f"/chats/{cid}/messages").json()["items"]}
+    assert got == {"Машина готова": True, "Принял": False}
+
+    # фото чата: участник без прав не ставит, создатель ставит, чужой не видит
+    pic = {"file": ("g.png", png((0, 120, 200)), "image/png")}
+    assert drv.call("POST", f"/chats/{cid}/avatar", files=pic).status_code == 403
+    fid = d.call("POST", f"/chats/{cid}/avatar", files=pic).json()["group_avatar"]
+    assert fid and drv.get(f"/chats/{cid}").json()["group_avatar"] == fid
+    assert drv.get("/chats").json()["items"][0]["group_avatar"] == fid
+    assert drv.call("GET", f"/chats/{cid}/avatar").status_code == 200
+    assert make_client("drv2").call("GET", f"/chats/{cid}/avatar").status_code == 404
+    assert d.call("POST", f"/chats/{cid}/avatar", files={"file": ("x.txt", b"hello", "text/plain")}).status_code == 422
+    assert d.call("DELETE", f"/chats/{cid}/avatar").json()["group_avatar"] is None
+    assert drv.call("GET", f"/chats/{cid}/avatar").status_code == 404
+    direct = drv.post("/chats/direct", {"user_id": uid("dir_a")}).json()["id"]
+    assert drv.call("POST", f"/chats/{direct}/avatar", files=pic).status_code == 422
+
+    # закрепление: закреплённый чат сверху, даже если в другом написали позже; у второго участника порядок свой
+    drv.post(f"/chats/{direct}/messages", {"text": "позже"})
+    assert [c["id"] for c in drv.get("/chats").json()["items"]][:2] == [direct, cid]
+    assert drv.call("PUT", f"/chats/{cid}/pin", json={"pinned": True}).json() == {"pinned": True}
+    items = drv.get("/chats").json()["items"]
+    assert [c["id"] for c in items][:2] == [cid, direct] and items[0]["pinned"] is True and items[1]["pinned"] is False
+    assert drv.get(f"/chats/{cid}").json()["pinned"] is True
+    assert d.get(f"/chats/{cid}").json()["pinned"] is False
+    assert [c["id"] for c in d.get("/chats").json()["items"]][0] == direct
+    assert drv.call("PUT", f"/chats/{cid}/pin", json={"pinned": False}).json() == {"pinned": False}
+    assert [c["id"] for c in drv.get("/chats").json()["items"]][:2] == [direct, cid]
+    assert make_client("drv2").call("PUT", f"/chats/{cid}/pin", json={"pinned": True}).status_code == 404
