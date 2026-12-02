@@ -26,11 +26,15 @@ log = logging.getLogger(__name__)
 DEFAULT_SERVER = "https://ok.avtonavix.ru"
 TIMEOUT = 15
 
-# флаги данных объекта Wialon (avl_unit): основное (имя, id) + последнее сообщение и место + счётчики пробега и моточасов
+# флаги данных объекта Wialon (avl_unit): основное (имя, id) + датчики + последнее сообщение и место + счётчики пробега и моточасов
 FLAG_BASE = 0x1
+FLAG_SENSORS = 0x1000
 FLAG_POSITION = 0x400
 FLAG_COUNTERS = 0x2000
-UNIT_FLAGS = FLAG_BASE | FLAG_POSITION | FLAG_COUNTERS
+UNIT_FLAGS = FLAG_BASE | FLAG_SENSORS | FLAG_POSITION | FLAG_COUNTERS
+# датчики уровня топлива в Wialon; у машины с двумя баками их два — остаток складываем
+FUEL_SENSOR_TYPES = ("fuel level", "fuel level impulse sensor")
+NO_VALUE = -348201.3876          # так Wialon отвечает, когда значение датчика посчитать нельзя
 
 # права ключа доступа, которые просит программа: слежение онлайн (0x100) и просмотр данных (0x200, для треков и счётчиков).
 # Менять что-либо в Wialon программа не может.
@@ -166,6 +170,9 @@ def unit_out(item: dict) -> dict:
         "lat": _num(pos.get("y")), "lon": _num(pos.get("x")), "speed": _num(pos.get("s")) or 0, "course": _num(pos.get("c")) or 0,
         "time": int(pos["t"]) if pos.get("t") else None,
         "km": _num(item.get("cnm")), "hours": _num(item.get("cneh")),
+        "fuel_sensors": [int(x["id"]) for x in (item.get("sens") or {}).values()
+                         if isinstance(x, dict) and x.get("id") is not None and str(x.get("t") or "").lower() in FUEL_SENSOR_TYPES],
+        "fuel": None,
     }
 
 
@@ -174,6 +181,25 @@ def units(s: Session) -> list[dict]:
                                        "force": 1, "flags": UNIT_FLAGS, "from": 0, "to": 0})
     items = res.get("items") if isinstance(res, dict) else None
     return [unit_out(i) for i in (items or []) if isinstance(i, dict) and i.get("id") is not None]
+
+
+def fuel_levels(s: Session, unit_list: list[dict]) -> dict[int, float]:
+    """Остаток топлива по датчикам уровня (литры), одним пакетным запросом на все машины с такими датчиками.
+    Значение считается по последнему сообщению машины. Машины без датчиков или без значения в ответ не попадают."""
+    asked = [u for u in unit_list if u.get("fuel_sensors")]
+    if not asked:
+        return {}
+    res = s.call("core/batch", {"params": [{"svc": "unit/calc_last_message", "params": {"unitId": u["unit_id"], "sensors": [], "flags": 1}}
+                                           for u in asked], "flags": 0})
+    out: dict[int, float] = {}
+    for u, r in zip(asked, res if isinstance(res, list) else []):
+        if not isinstance(r, dict) or "error" in r:
+            continue
+        vals = [_num(r.get(str(sid))) for sid in u["fuel_sensors"]]
+        vals = [v for v in vals if v is not None and v > NO_VALUE + 1 and v >= 0]
+        if vals:
+            out[u["unit_id"]] = round(sum(vals), 1)
+    return out
 
 
 def track(s: Session, unit_id: int, time_from: int, time_to: int, limit: int = 20000) -> list[dict]:

@@ -17,13 +17,40 @@ from sqlalchemy import select
 
 from app import audit
 from app.common import utcnow
-from app.models import EntryPhoto, StoredFile, WeighTicket
+from app.models import AppSetting, EntryPhoto, StoredFile, WeighTicket
 from app.services import ocr
 
 log = logging.getLogger("erp.weigh")
 
 TONNAGE_CODES = ("truck_waste", "truck_dump")        # типы техники, у которых тоннаж включается сам
 TONNAGE_WORDS = ("мусоровоз", "самосвал")             # то же по названию (типы из старой программы называются по-своему)
+PRICE_KEY = "tonnage.price"     # общая цена за тонну для журнала тоннажа (почти всегда одна на весь парк)
+
+
+def common_price(db) -> Decimal | None:
+    """Цена за тонну, заданная на вкладке «Журнал тоннажа». None — не задана (тогда берётся цена из карточки машины)."""
+    row = db.get(AppSetting, PRICE_KEY)
+    raw = (row.value or {}).get("price") if row else None
+    return Decimal(str(raw)) if raw is not None else None
+
+
+def set_common_price(db, price: Decimal | None, who_id: int | None) -> None:
+    row = db.get(AppSetting, PRICE_KEY)
+    value = {"price": str(price) if price is not None else None}
+    if row:
+        row.value, row.updated_by_id = value, who_id
+    else:
+        db.add(AppSetting(key=PRICE_KEY, value=value, updated_by_id=who_id))
+
+
+def default_price(db, vehicle) -> Decimal | None:
+    """Какую цену за тонну подставить в новый талон: общая цена журнала, а если её нет — цена из карточки машины."""
+    common = common_price(db)
+    if common is not None:
+        return common
+    return vehicle.ton_price if vehicle is not None else None
+
+
 MAX_TONS = Decimal(80)           # больше этого за одну ходку не бывает: скорее всего ошибка чтения
 TOLERANCE = Decimal("0.021")     # весы округляют до 10–20 кг: брутто − тара может отличаться от нетто на эту величину (т)
 
@@ -170,7 +197,7 @@ def duplicate_of(db, ticket: WeighTicket, number: str) -> WeighTicket | None:
 def apply(db, ticket: WeighTicket, r: Reading) -> None:
     """Записывает то, что прочитано, не трогая вес, который уже внёс сотрудник."""
     ticket.read_at = utcnow()
-    if ticket.tons_source == "manual":
+    if ticket.tons_source in ("manual", "driver"):
         return
     if r.number and not ticket.doc_number:
         ticket.doc_number = r.number
@@ -191,7 +218,7 @@ def read_ticket(ticket_id: int) -> None:
     try:
         with session_factory()() as db:
             t = db.get(WeighTicket, ticket_id)
-            if t is None or t.archived_at is not None or t.tons_source == "manual":
+            if t is None or t.archived_at is not None or t.tons_source in ("manual", "driver"):
                 return
             files = db.scalars(select(StoredFile).join(EntryPhoto, EntryPhoto.file_id == StoredFile.id)
                                .where(EntryPhoto.weigh_ticket_id == ticket_id, EntryPhoto.removed_at.is_(None)).order_by(EntryPhoto.id)).all()

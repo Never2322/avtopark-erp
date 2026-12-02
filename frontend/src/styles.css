@@ -2695,3 +2695,29 @@ html.in-app { --safe-top: var(--native-safe-top, 0px); --safe-bottom: var(--nati
   html.in-app .topbar .user-menu > .btn > svg:last-child { display: none; }
 }
 @media (max-width: 360px) { .app-clock span { display: none; } }
+
+/* Журналы: отбор «Месяц / Период» */
+.seg.compact .seg-btn { padding: 6px 12px; min-height: 36px; }
+.reg-dates { flex-wrap: wrap; }
+.station-seg { align-self: stretch; }
+.station-seg .seg-btn { flex: 1; font-weight: 600; min-height: 46px; }
+
+/* Тоннаж: способ внесения талона, заработок, общая цена за тонну */
+.ticket-mode { align-self: stretch; }
+.ticket-mode .seg-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; min-height: 46px; }
+.ticket-tons { font-size: 22px; font-weight: 600; letter-spacing: .02em; }
+.ticket-earn { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--mint) 12%, transparent); }
+.entry-card .ticket-earn { margin: 0 14px 10px; }
+.ton-price { display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.ton-price-ico { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; flex: none;
+  background: color-mix(in srgb, var(--mint) 16%, transparent); color: var(--mint); }
+.ton-price-main { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; min-width: 0; }
+.ton-price-val { font-size: 22px; }
+
+/* Слежение: остаток топлива по датчикам */
+.trk-fuel { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--mint) 12%, transparent); }
+.trk-fuel svg { align-self: center; color: var(--mint); }
+.trk-fuel b { font-size: 18px; }
+.trk-fuel-mini { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; white-space: nowrap; }

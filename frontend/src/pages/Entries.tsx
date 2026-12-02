@@ -18,6 +18,8 @@ export interface Entry {
   liters?: number; amount?: number; odometer?: number | null; engine_hours?: number | null; full_tank?: boolean; station?: string; per_l?: number | null;
   consumption?: string; norm?: number | null; check?: { text: string; tone: Tone }; check_notes?: string[];
   tons?: number | null; tons_state?: { text: string; tone: Tone }; read_note?: string;
+  /** талон: заработок водителя за эту ходку (тонны × ставка за тонну); null — тонн ещё нет или нет тарифа */
+  earned?: number | null; earned_rate?: number | null; own?: boolean;
   pics: Pic[]; can: { photo: boolean; remove_photo: boolean; delete: boolean };
 }
 interface MyVehicle { id: number; label: string; legal_entity_id: number; tank_liters: number | null; fuel_norm: number | null; meter?: "km" | "engine_hours" }
@@ -123,7 +125,7 @@ export function EntryCard({ e, onChanged, showWho }: { e: Entry; onChanged: () =
         {e.note && <div className="job-note">{e.note}</div>}
         {showWho && e.created_by && <div className="muted small">Внёс: {e.created_by}, {fmtDateTime(e.created_at)}</div>}
       </div>
-      {(e.pics.length > 0 || e.can.photo) && <div className="job-photos single"><EntryPhotos e={e} onChanged={onChanged} /></div>}
+      {(e.pics.length > 0 || (e.can.photo && e.kind !== "trip")) && <div className="job-photos single"><EntryPhotos e={e} onChanged={onChanged} /></div>}
       {e.can.delete && (
         <div className="job-actions">
           <span className="spacer" />
@@ -144,6 +146,9 @@ export function EntryCard({ e, onChanged, showWho }: { e: Entry; onChanged: () =
 }
 
 /* ---------------- форма внесения ---------------- */
+
+/** АЗС, где заправляется парк: водитель выбирает одну, вручную не пишет (тот же список на сервере: FUEL_STATIONS). */
+const FUEL_STATIONS = ["Газпром", "Опти"] as const;
 
 export function EntryModal({ kind, data, onClose, onDone }: { kind: "trip" | "fuel"; data: Mine; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
@@ -167,7 +172,7 @@ export function EntryModal({ kind, data, onClose, onDone }: { kind: "trip" | "fu
     mutationFn: async () => {
       const v = f.values;
       const body: Record<string, unknown> = isTrip
-        ? { trip_date: v.date, vehicle_id: Number(v.vehicle_id), route: v.route, customer: v.customer, cargo: v.cargo, cargo_kg: numOrNull(String(v.cargo_kg), "cargo_kg"), doc_number: v.doc_number, km: numOrNull(String(v.km), "km"), note: v.note }
+        ? { trip_date: v.date, vehicle_id: Number(v.vehicle_id), route: v.route }
         : { fill_date: v.date, vehicle_id: Number(v.vehicle_id), liters: numOrNull(String(v.liters), "liters"), amount: numOrNull(String(v.amount), "amount") ?? 0, odometer: v.meter === "km" ? numOrNull(String(v.odometer), "odometer") : null,
             engine_hours: v.meter === "engine_hours" ? numOrNull(String(v.engine_hours), "engine_hours") : null, station: v.station, note: v.note };
       body.client_id = clientId;
@@ -239,17 +244,22 @@ export function EntryModal({ kind, data, onClose, onDone }: { kind: "trip" | "fu
           ) : <div className="field"><span className="label">Техника</span><div className="input-static">{vehicle?.label}</div>{f.errors.vehicle_id && <span className="err" role="alert">{f.errors.vehicle_id}</span>}</div>}
           {isTrip ? (
             <>
-              <Field label="Маршрут" full error={f.errors.route} hint="Откуда и куда, например «Склад — карьер Северный»">
+              <Field label="Куда ездили" full error={f.errors.route} hint="Место, куда ездили в этот день, например «Карьер Северный»">
                 <input className="input" value={f.values.route} maxLength={200} onChange={(e) => f.set("route", e.target.value)} />
               </Field>
-              <Field label="Заказчик" error={f.errors.customer}><input className="input" value={f.values.customer} maxLength={120} onChange={(e) => f.set("customer", e.target.value)} /></Field>
-              <Field label="Груз" error={f.errors.cargo}><input className="input" value={f.values.cargo} maxLength={200} onChange={(e) => f.set("cargo", e.target.value)} /></Field>
-              <Field label="Вес груза, кг" error={f.errors.cargo_kg}><input className="input" inputMode="decimal" value={f.values.cargo_kg} onChange={(e) => f.set("cargo_kg", e.target.value)} /></Field>
-              <Field label="Номер накладной" error={f.errors.doc_number}><input className="input" value={f.values.doc_number} maxLength={60} onChange={(e) => f.set("doc_number", e.target.value)} /></Field>
-              <Field label="Пройдено, км" error={f.errors.km}><input className="input" inputMode="numeric" value={f.values.km} onChange={(e) => f.set("km", e.target.value)} /></Field>
             </>
           ) : (
             <>
+              <div className="field full">
+                <span className="label">Заправка (АЗС)</span>
+                <div className="seg station-seg" role="radiogroup" aria-label="Заправка (АЗС)">
+                  {FUEL_STATIONS.map((st) => (
+                    <button key={st} type="button" role="radio" aria-checked={f.values.station === st} className={`seg-btn ${f.values.station === st ? "on" : ""}`}
+                      onClick={() => f.set("station", f.values.station === st ? "" : st)}>{st}</button>
+                  ))}
+                </div>
+                {f.errors.station && <span className="err" role="alert">{f.errors.station}</span>}
+              </div>
               <Field label="Литров" error={f.errors.liters} hint={vehicle?.tank_liters ? `Бак вмещает ${fmtNum(vehicle.tank_liters)} л` : undefined}>
                 <input className="input" inputMode="decimal" value={f.values.liters} onChange={(e) => f.set("liters", e.target.value)} />
               </Field>
@@ -271,13 +281,12 @@ export function EntryModal({ kind, data, onClose, onDone }: { kind: "trip" | "fu
                   <input className="input" inputMode="decimal" value={f.values.engine_hours} onChange={(e) => f.set("engine_hours", e.target.value)} />
                 </Field>
               )}
-              <Field label="Заправка (АЗС)" error={f.errors.station}><input className="input" value={f.values.station} maxLength={80} onChange={(e) => f.set("station", e.target.value)} /></Field>
             </>
           )}
-          <Field label="Заметка" full error={f.errors.note}><textarea className="input" value={f.values.note} maxLength={isTrip ? 500 : 300} onChange={(e) => f.set("note", e.target.value)} /></Field>
+          {!isTrip && <Field label="Заметка" full error={f.errors.note}><textarea className="input" value={f.values.note} maxLength={300} onChange={(e) => f.set("note", e.target.value)} /></Field>}
         </div>
-        <div className="job-stage">
-          <strong>{isTrip ? "Фото накладной" : "Фото чека"}</strong>
+        {!isTrip && <div className="job-stage">
+          <strong>{isTrip ? "Фото накладной" : "Фото чека"} <span className="muted small" style={{ fontWeight: 400 }}>· можно не прикладывать</span></strong>
           {files.length > 0 && (
             <div className="scan-grid job-thumbs">
               {files.map((x, i) => (
@@ -292,7 +301,7 @@ export function EntryModal({ kind, data, onClose, onDone }: { kind: "trip" | "fu
           <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => { const chosen = Array.from(e.target.files ?? []); e.target.value = ""; pick(chosen); }} />
           {files.length < data.max_photos && <Button icon={Camera} onClick={() => input.current?.click()}>{files.length ? "Ещё фото" : "Сфотографировать или выбрать"}</Button>}
           <span className="muted small">Не больше {data.max_photos} фото. Можно добавить позже, пока запись свежая.</span>
-        </div>
+        </div>}
       </div>
     </Modal>
   );
@@ -316,7 +325,7 @@ export function DriverEntries() {
   const heading = (date: string) => (date === d?.today ? "Сегодня" : date === shift(d?.today ?? todayIso(), -1) ? "Вчера" : fmtDateLong(date));
   return (
     <>
-      <PageHeader title="Мои записи" sub="Внесите рейс или заправку. Накладную и чек можно сфотографировать сразу, диспетчер увидит запись у себя" />
+      <PageHeader title="Мои записи" sub="Внесите рейс (куда ездили) или заправку. Диспетчер увидит запись у себя" />
       <QueryState q={q}>
         {d && (d.vehicles.length === 0 ? (
           <Card><Empty icon={Truck} title="За вами не закреплена техника">Попросите диспетчера закрепить за вами машину, тогда здесь можно будет вносить рейсы и заправки.</Empty></Card>

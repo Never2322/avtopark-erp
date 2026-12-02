@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { ChevronLeft, ChevronRight, Link2, MapPinned, Navigation, Plug, RefreshCw, Route, Search, Settings2, Unplug, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Fuel, Link2, MapPinned, Navigation, Plug, RefreshCw, Route, Search, Settings2, Unplug, X } from "lucide-react";
 import { api, errorText, get, post, put } from "../api";
 import { fmtDateLong, fmtDateTime, fmtNum, plural, todayIso } from "../format";
 import { useEntityParam } from "../hooks";
@@ -15,7 +15,9 @@ import { Alert, Badge, Button, Card, Empty, Field, Modal, PageHeader, QueryState
 interface Sync { at: string; added: number; error: string; skipped: { plate: string; kind: string; wialon: number; program?: number; message?: string }[] }
 interface Config { connected: boolean; server: string; account: string; can_manage: boolean; linked: number; sync: Sync | null }
 type State = "moving" | "parked" | "offline" | "no_data";
-interface Pos { vehicle_id: number; plate: string; name: string; unit: string; lat: number | null; lon: number | null; speed: number; course: number; time: string | null; state: State; state_label: string }
+interface Pos { vehicle_id: number; plate: string; name: string; unit: string; lat: number | null; lon: number | null; speed: number; course: number; time: string | null; state: State; state_label: string;
+  /** остаток топлива по датчикам уровня, л (null — датчика нет или он молчит) */
+  fuel: number | null; fuel_sensor: boolean }
 interface Track { points: [number, number, number, number][]; km: number; max_speed: number }
 
 const STATE_TONE: Record<State, "success" | "info" | "warning" | "neutral"> = { moving: "success", parked: "info", offline: "warning", no_data: "neutral" };
@@ -256,6 +258,11 @@ function Live({ entity, canManage, onSetup }: { entity: number | null | undefine
                 {sel.state === "moving" && <span className="small"><b>{sel.speed}</b> км/ч</span>}
                 <span className="muted small">{ago(sel.time)}</span>
               </div>
+              {sel.fuel_sensor && (
+                <div className="trk-fuel"><Fuel size={16} aria-hidden />
+                  {sel.fuel != null ? <><b>{fmtNum(sel.fuel, 0)} л</b><span className="muted small">в баке по датчику</span></> : <span className="muted small">датчик топлива не передал значение</span>}
+                </div>
+              )}
               <div className="toolbar" style={{ gap: 6 }}>
                 <Button size="sm" icon={ChevronLeft} aria-label="Предыдущий день" onClick={() => { setDay(shiftDay(day, -1)); setShowTrack(true); }} />
                 <input className="input compact" type="date" aria-label="День трека" value={day} max={todayIso()} onChange={(e) => { if (e.target.value) { setDay(e.target.value); setShowTrack(true); } }} />
@@ -286,6 +293,7 @@ function Live({ entity, canManage, onSetup }: { entity: number | null | undefine
                 </span>
                 <span className="trk-item-side small">
                   {p.state === "moving" ? <b>{p.speed} км/ч</b> : <span>{p.state_label}</span>}
+                  {p.fuel != null && <span className="trk-fuel-mini" title="Остаток топлива по датчику"><Fuel size={11} aria-hidden /> {fmtNum(p.fuel, 0)} л</span>}
                   <span className="muted">{ago(p.time)}</span>
                 </span>
               </button>

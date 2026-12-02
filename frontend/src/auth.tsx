@@ -17,7 +17,7 @@ export interface Me {
   legal_entities: { id: number; name: string; short_name: string }[];
   csrf_token: string;
   org_timezone: string;
-  features?: { tonnage: boolean; hauls: boolean; routes: boolean; garbage?: boolean };
+  features?: { tonnage: boolean; hauls: boolean; routes: boolean; garbage?: boolean; by_tons?: boolean };
 }
 
 interface AuthState {

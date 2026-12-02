@@ -32,7 +32,7 @@ from app.deps import Principal, current, entity_filter, require
 from app.enums import HOURS_ONLY_TYPES
 from app.models import AppSetting, Vehicle, VehicleReading
 from app.registry import org_tz
-from app.services import access, readings as rsvc
+from app.services import readings as rsvc
 from app.services import wialon
 from app.services.wialon import WialonError
 
@@ -97,7 +97,15 @@ def all_units(cfg: dict, fresh: bool = False) -> list[dict]:
     with _cache_lock:
         if not fresh and _cache["key"] == key and time.monotonic() - _cache["at"] < POSITIONS_TTL:
             return _cache["units"]
-    units = wialon.units(session_of(cfg))
+    sess = session_of(cfg)
+    units = wialon.units(sess)
+    try:
+        fuel = wialon.fuel_levels(sess, units)       # остаток топлива по датчикам: если не вышло, карта всё равно работает
+    except WialonError:
+        log.warning("Автонавикс: не удалось прочитать датчики топлива", exc_info=True)
+        fuel = {}
+    for u in units:
+        u["fuel"] = fuel.get(u["unit_id"])
     with _cache_lock:
         _cache.update(at=time.monotonic(), key=key, units=units)
     return units
@@ -255,11 +263,10 @@ def save_links(body: LinksIn, p: Principal = Depends(current), db: Session = Dep
 # ---------------------------------------------------------------- карта: где машины
 
 def visible_vehicles(db: Session, p: Principal, legal_entity_id: int | None) -> dict[int, Vehicle]:
-    cond = access.view_condition(p, db)
-    q = select(Vehicle).where(cond, Vehicle.archived_at.is_(None))
-    if legal_entity_id is not None:
-        scope = entity_filter(p, "tracking.view", legal_entity_id)
-        q = q.where(scope.cond(Vehicle.legal_entity_id))
+    """Все машины юрлиц, где у человека есть право «Карта». Водитель видит на карте весь парк, а не только свою машину:
+    так проще договориться, кто ближе, и подъехать на помощь."""
+    scope = entity_filter(p, "tracking.view", legal_entity_id) if legal_entity_id is not None else p.scope("tracking.view")
+    q = select(Vehicle).where(scope.cond(Vehicle.legal_entity_id), Vehicle.archived_at.is_(None))
     return {v.id: v for v in db.scalars(q)}
 
 
@@ -281,7 +288,7 @@ def positions(legal_entity_id: int | None = None, p: Principal = Depends(require
         items.append({"vehicle_id": v.id, "plate": v.plate, "name": f"{v.make} {v.model}".strip(), "unit": u["name"],
                       "lat": u["lat"], "lon": u["lon"], "speed": round(u["speed"] or 0), "course": u["course"],
                       "time": dt.datetime.fromtimestamp(u["time"], dt.timezone.utc).isoformat() if u["time"] else None,
-                      "state": st, "state_label": STATE_LABELS[st]})
+                      "state": st, "state_label": STATE_LABELS[st], "fuel": u.get("fuel"), "fuel_sensor": bool(u.get("fuel_sensors"))})
     order = {"moving": 0, "parked": 1, "offline": 2, "no_data": 3}
     items.sort(key=lambda x: (order[x["state"]], x["plate"]))
     return {"items": items, "updated_at": utcnow().isoformat()}
@@ -291,7 +298,7 @@ def positions(legal_entity_id: int | None = None, p: Principal = Depends(require
 def day_track(vehicle_id: int, date: dt.date, p: Principal = Depends(require("tracking.view")), db: Session = Depends(get_db)):
     """Где машина ездила за день (по местному времени): точки, пройдено км по треку, наибольшая скорость."""
     v = db.get(Vehicle, vehicle_id)
-    if not v or not access.can_view(p, db, v):
+    if not v or not p.can("tracking.view", v.legal_entity_id):
         raise fail(404, "not_found", "Машина не найдена")
     cfg = settings(db)
     link = links(cfg).get(v.id)

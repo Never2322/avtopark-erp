@@ -26,7 +26,7 @@ def trip_body(w, vehicle=None, **kw):
 
 def fuel_body(w, vehicle=None, **kw):
     body = {"fill_date": day(), "vehicle_id": vehicle or w.va1, "liters": "80", "amount": "4400", "odometer": 1000, "full_tank": True,
-            "station": "Лукойл"}
+            "station": "Газпром"}
     body.update(kw)
     return body
 
@@ -59,15 +59,19 @@ def test_staff_trip_validation_and_defaults(world, make_client):
     assert t["driver_id"] == world.d1            # водитель подставился по закреплению машины
     assert t["driver_id_label"].startswith("Первый")
 
-    for bad, field in ((dict(route="  "), "route"), (dict(trip_date=day(-5)), "trip_date"), (dict(trip_date=day(500)), "trip_date"),
-                       (dict(km=99999), "km"), (dict(km=-1), "km"), (dict(cargo_kg="-5"), "cargo_kg")):
+    for bad, field in ((dict(route="  "), "route"), (dict(trip_date=day(-5)), "trip_date"), (dict(trip_date=day(500)), "trip_date")):
         r = d.post("/trips", trip_body(world, **bad))
         assert r.status_code == 422 and field in r.json()["fields"], (bad, r.text)
     # техника другого юрлица
     assert d.post("/trips", trip_body(world, vehicle=world.vb1)).status_code == 422
     # лишние пробелы
     r = d.post("/trips", trip_body(world, route="  Склад   —   объект ", customer=" ООО   Юг "))
-    assert r.json()["route"] == "Склад — объект" and r.json()["customer"] == "ООО Юг"
+    assert r.json()["route"] == "Склад — объект"
+    # рейс теперь только «техника, водитель, куда ездили»: заказчик, груз, накладная, километры не принимаются
+    assert r.json()["customer"] == "" and r.json()["doc_number"] == "" and r.json()["km"] is None
+    # АЗС в заправке — только из списка
+    assert d.post("/fuel_fills", fuel_body(world, station="Лукойл")).json()["fields"] == {"station": "Выберите значение из списка"}
+    assert d.post("/fuel_fills", fuel_body(world, station="Опти")).json()["station"] == "Опти"
 
 
 def test_staff_can_enter_old_trip_but_driver_cannot(world, make_client):

@@ -19,7 +19,9 @@ class FakeWialon:
         self.sessions = 0
         self.expire_next = False
         self.units = [
-            {"id": 11, "nm": "КАМАЗ A001AA 54", "pos": {"t": NOW - 30, "y": 55.03, "x": 82.92, "s": 47, "c": 90}, "cnm": 1500.4, "cneh": 0},
+            {"id": 11, "nm": "КАМАЗ A001AA 54", "pos": {"t": NOW - 30, "y": 55.03, "x": 82.92, "s": 47, "c": 90}, "cnm": 1500.4, "cneh": 0,
+             "sens": {"1": {"id": 1, "n": "Бак 1", "t": "fuel level"}, "2": {"id": 2, "n": "Бак 2", "t": "fuel level"},
+                      "3": {"id": 3, "n": "Зажигание", "t": "engine operation"}}},
             {"id": 12, "nm": "Самосвал А002АА154", "pos": {"t": NOW - 7200, "y": 55.1, "x": 83.0, "s": 0, "c": 0}, "cnm": 900, "cneh": 0},
             {"id": 13, "nm": "Прицеп без номера", "pos": None},
             {"id": 14, "nm": "В001ВВ 54", "pos": {"t": NOW - 60, "y": 54.9, "x": 82.8, "s": 0, "c": 0}, "cnm": 0, "cneh": 0},
@@ -51,6 +53,9 @@ class FakeWialon:
                                              {"t": base + 3800, "pos": None}]}
         if svc == "messages/unload":
             return {}
+        if svc == "core/batch":
+            assert [x["svc"] for x in params["params"]] == ["unit/calc_last_message"]       # датчики топлива только у КАМАЗа
+            return [{"1": 120.44, "2": 80.0, "3": 1}]
         return {"error": 4}
 
 
@@ -106,7 +111,11 @@ def test_connect_link_positions_track_and_mileage(world, make_client, fake):
     pos = dir_a.get("/tracking/positions").json()["items"]
     assert [(x["plate"], x["state"]) for x in pos] == [("А001АА54", "moving"), ("А002АА54", "offline")]
     assert pos[0]["speed"] == 47 and pos[0]["lat"] == 55.03
-    assert drv.get("/tracking/positions").status_code == 403                  # водителю слежение не выдано
+    # водитель видит на карте весь парк своего юрлица, а не только закреплённую за ним машину
+    assert [x["plate"] for x in drv.get("/tracking/positions").json()["items"]] == ["А001АА54", "А002АА54"]
+    # остаток топлива: два бака КАМАЗа складываются, у второй машины датчиков нет
+    fuel = {x["plate"]: (x["fuel"], x["fuel_sensor"]) for x in pos}
+    assert fuel == {"А001АА54": (200.4, True), "А002АА54": (None, False)}
     assert {x["plate"] for x in make_client("dir_b").get("/tracking/positions").json()["items"]} == {"В001ВВ54"}
 
     # сеанс Wialon закрылся — программа сама входит заново

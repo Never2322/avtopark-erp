@@ -84,7 +84,7 @@ function VehicleBlock({ v, canRequest, canStatus }: { v: HomeVehicle; canRequest
 function EarnedBlock({ e }: { e: Earned }) {
   return (
     <section className="stack-sm">
-      <h2 className="row" style={{ gap: 8 }}><Wallet size={18} aria-hidden /> Заработано за {e.title} <Link className="small" to="/my-time">Мои часы</Link></h2>
+      <h2 className="row" style={{ gap: 8 }}><Wallet size={18} aria-hidden /> Заработано за {e.title} <Link className="small" to="/my-time">{e.by_tons ? "Мои тонны" : "Мои часы"}</Link></h2>
       <div className="kpi-row earned">
         <Card><span className="muted small">Всего</span><span className="pay-big">{fmtMoney(e.total)} ₽</span><span className="muted small">до вычета налогов</span></Card>
         {e.by_tons ? (
@@ -143,7 +143,9 @@ export function DriverHome() {
                   {h.can.hauls && <Link className="btn lg" to="/hauls"><ListOrdered size={16} aria-hidden /> Счётчик ходок</Link>}
                   {h.can.routes && <Link className="btn lg" to="/my-routes"><Signpost size={16} aria-hidden /> Мои маршруты</Link>}
                   {h.can.waybills && <Link className="btn lg" to="/waybills"><ClipboardList size={16} aria-hidden /> Путевые листы</Link>}
-                  {can("worklog.view_own") && <Link className="btn lg" to="/my-time"><Hourglass size={16} aria-hidden /> Мои часы</Link>}
+                  {can("worklog.view_own") && (me?.features?.by_tons
+                    ? <Link className="btn lg" to="/my-time"><Weight size={16} aria-hidden /> Мои тонны</Link>
+                    : <Link className="btn lg" to="/my-time"><Hourglass size={16} aria-hidden /> Мои часы</Link>)}
                 </div>
 
                 {h.earned && <EarnedBlock e={h.earned} />}

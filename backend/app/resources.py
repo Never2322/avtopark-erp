@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy import and_, case, func, select
 
 from app.common import num, org_today
-from app.enums import (MAINTENANCE_KINDS, ROUTE_PLAN_KINDS, WEEKDAY_FIELDS, TIRE_SEASONS, VEHICLE_FINANCE_KINDS, VEHICLE_REPAIR_KINDS, CALENDAR_COLORS, CALENDAR_REMIND_MAX, EMPLOYEE_EVENT_KINDS, EMPLOYEE_EVENT_MONEY_KINDS, REMINDER_LEAD_DAYS, PPE_SOON_DAYS, PPE_WEAR_MAX_MONTHS, PART_UNITS, CASH_ACCOUNT_KINDS, CASH_OP_KINDS, COUNTERPARTY_KINDS, DOC_FULL_NAMES, DOC_TYPES, ENTRY_LATE_DAYS, FINE_PAYERS,
+from app.enums import (FUEL_STATIONS, MAINTENANCE_KINDS, ROUTE_PLAN_KINDS, WEEKDAY_FIELDS, TIRE_SEASONS, VEHICLE_FINANCE_KINDS, VEHICLE_REPAIR_KINDS, CALENDAR_COLORS, CALENDAR_REMIND_MAX, EMPLOYEE_EVENT_KINDS, EMPLOYEE_EVENT_MONEY_KINDS, REMINDER_LEAD_DAYS, PPE_SOON_DAYS, PPE_WEAR_MAX_MONTHS, PART_UNITS, CASH_ACCOUNT_KINDS, CASH_OP_KINDS, COUNTERPARTY_KINDS, DOC_FULL_NAMES, DOC_TYPES, ENTRY_LATE_DAYS, FINE_PAYERS,
                        FUEL_MAX_LITERS, JOB_DATE_WINDOW_DAYS, JOB_STATES, ORDER_STATUSES, PAYMENT_KINDS, RENTAL_DIRECTIONS, TARIFF_KINDS, TARIFF_UNITS, WORK_TARIFF_UNITS, PAY_TARIFF_KINDS, PAY_TARIFF_UNITS, WORKLOG_BACKDATE_DAYS, WORKLOG_KINDS, WORKLOG_SOURCES,
                        STOCK_UNITS, VAT_RATES)
 from app.models import (GarbageRoute, RoutePlan, ControlEvent, MaintenanceItem, VehicleFinance, VehicleRepair, VehicleTire, CalendarEvent, EmployeeEvent, CashAccount, CashOp, Constant, Counterparty, Document, Employee, EmployeePayment, EntryPhoto, Fine, FuelCard,
@@ -827,13 +827,14 @@ register(R(
         F("trip_date", "Дата", "date", required=True),
         F("vehicle_id", "Техника", "ref", ref="vehicle", required=True),
         F("driver_id", "Водитель", "ref", ref="employee", hint="Если пусто, подставится водитель, закреплённый за машиной"),
-        F("route", "Маршрут", max=200, required=True, wide=True, hint="Откуда и куда, например «Склад — карьер Северный»"),
-        F("customer", "Заказчик", max=120, suggest=True),
-        F("cargo", "Груз", max=200, suggest=True),
-        F("cargo_kg", "Вес груза, кг", "decimal", places=1, lo=Decimal(0), list=False),
-        F("doc_number", "Номер накладной", max=60),
-        F("km", "Пройдено, км", "int", lo=0),
-        F("note", "Заметка", "textarea", max=500, list=False),
+        F("route", "Куда ездили", max=200, required=True, wide=True, hint="Место, куда ездили в этот день, например «Карьер Северный»"),
+        # рейс теперь только «техника, водитель, куда ездили»: остальные поля остались для старых записей, в форме и журнале их нет
+        F("customer", "Заказчик", max=120, auto=True, list=False),
+        F("cargo", "Груз", max=200, auto=True, list=False),
+        F("cargo_kg", "Вес груза, кг", "decimal", places=1, lo=Decimal(0), auto=True, list=False),
+        F("doc_number", "Номер накладной", max=60, auto=True, list=False),
+        F("km", "Пройдено, км", "int", lo=0, auto=True, list=False),
+        F("note", "Заметка", "textarea", max=500, auto=True, list=False),
         F("client_id", "Код отправки", max=64, auto=True, list=False),
     ],
     cols=[Col("photos", "Фото", "text", xl=False)],
@@ -845,8 +846,8 @@ register(R(
 
 def _fill_prepare(db, p, v, obj, m):
     e: dict = {}
-    if "station" in v:
-        v["station"] = " ".join((v["station"] or "").split())
+    if "station" in v and v["station"] is None:
+        v["station"] = ""                              # АЗС не выбрана
     if "note" in v:
         v["note"] = (v["note"] or "").strip()
     if "amount" in v and v["amount"] is None:
@@ -926,7 +927,7 @@ register(R(
         F("odometer", "Пробег по спидометру, км", "int", lo=0, hint="Для машин со спидометром. По нему считается расход на 100 км. Можно не указывать", more=True),
         F("engine_hours", "Моточасы", "decimal", places=1, lo=Decimal(0), hint="Для спецтехники со счётчиком моточасов вместо пробега. "
           "По ним считается расход в литрах за моточас. Укажите что-то одно: пробег или моточасы", more=True),
-        F("station", "Заправка (АЗС)", max=80, suggest=True, more=True),
+        F("station", "Заправка (АЗС)", "enum", options=FUEL_STATIONS, filter=True, more=True, hint="Заправляемся только на этих АЗС: выберите одну из двух"),
         F("note", "Заметка", "textarea", max=300, list=False, more=True),
         F("client_id", "Код отправки", max=64, auto=True, list=False),
     ],
@@ -954,16 +955,17 @@ def _ticket_prepare(db, p, v, obj, m):
         if veh is not None and not veh.tonnage:
             e["vehicle_id"] = "У этой машины не ведётся тоннаж: поставьте галочку «Вести тоннаж» в карточке техники"
     if obj is None and m.get("price") is None and "vehicle_id" not in e:
-        veh = db.get(Vehicle, m["vehicle_id"])
-        if veh is not None and veh.ton_price is not None:
-            v["price"] = veh.ton_price                   # цена за тонну машины подставляется сама; в талоне её можно поправить
+        price = weigh_svc.default_price(db, db.get(Vehicle, m["vehicle_id"]))
+        if price is not None:
+            v["price"] = price                           # общая цена журнала (или цена машины) подставляется сама; в талоне её можно поправить
     if "tons" in v:
         was = obj.tons if obj is not None else None
         if v["tons"] is not None and v["tons"] > weigh_svc.MAX_TONS:
             e["tons"] = f"Больше {weigh_svc.MAX_TONS} т за одну ходку: проверьте цифры"
         elif v["tons"] != was:
-            # вес, который вписал человек, программа больше не перечитывает и не подменяет
-            v["tons_source"] = "manual" if v["tons"] is not None else ""
+            # вес, который вписал человек, программа больше не перечитывает и не подменяет; «driver» — вписал сам водитель с телефона
+            by_driver = obj is None and not p.can("weigh_tickets.create") and p.can("weigh_tickets.create_own")
+            v["tons_source"] = ("driver" if by_driver else "manual") if v["tons"] is not None else ""
             v["tons_guess"] = None
     if e:
         raise Invalid(e)
@@ -975,7 +977,8 @@ def _ticket_computed(db, objs):
     out = {}
     for o in objs:
         if o.tons is not None:
-            state = {"text": "Внесён вручную" if o.tons_source == "manual" else "Прочитан с фото", "tone": "success" if o.tons_source != "manual" else "info"}
+            state = ({"text": "Ввёл водитель", "tone": "info"} if o.tons_source == "driver"
+                     else {"text": "Внесён вручную", "tone": "info"} if o.tons_source == "manual" else {"text": "Прочитан с фото", "tone": "success"})
         elif o.read_at is None and now - o.created_at < dt.timedelta(minutes=10):
             state = {"text": "Читаю фото…", "tone": "neutral"}
         else:
@@ -983,7 +986,7 @@ def _ticket_computed(db, objs):
         guess = f"Программа увидела {weigh_svc.fmt_t(o.tons_guess)} т. " if o.tons is None and o.tons_guess is not None else ""
         c_ = weigh_svc.trip_cost(o)
         cost = float(c_) if c_ is not None else None
-        out[o.id] = {"cost": cost, "photos": photos.get(o.id, 0) or "", "tons_state": state, "read_note": ("" if o.tons_source == "manual" else o.read_note) or guess.strip()}
+        out[o.id] = {"cost": cost, "photos": photos.get(o.id, 0) or "", "tons_state": state, "read_note": ("" if o.tons_source in ("manual", "driver") else o.read_note) or guess.strip()}
     return out
 
 
@@ -1001,7 +1004,7 @@ register(R(
         F("tons", "Тоннаж (нетто), т", "decimal", places=3, lo=Decimal("0.001"), sum=True,
           hint="Если программа не смогла прочитать вес с фото, впишите его по фото талона. Брутто и тару писать не нужно"),
         F("price", "Цена за тонну, ₽", "money",
-          hint="Пусто: подставится цена за тонну из карточки машины. Впишите свою, если для этого рейса цена другая"),
+          hint="Пусто: подставится общая цена за тонну из журнала тоннажа (если её нет — из карточки машины). Впишите свою, если для этого рейса цена другая"),
         F("driver_id", "Водитель", "ref", ref="employee", hint="Если пусто, подставится водитель, закреплённый за машиной", more=True),
         F("doc_number", "Номер талона", max=60, more=True),
         F("note", "Заметка", "textarea", max=500, list=False, more=True),

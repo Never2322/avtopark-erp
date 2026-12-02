@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore, Archive, Camera, Download, Plus, Search, X, type LucideIcon, Inbox } from "lucide-react";
+import { ArchiveRestore, Archive, Camera, ChevronLeft, ChevronRight, Download, Plus, Search, X, type LucideIcon, Inbox } from "lucide-react";
 import { get, patch, post, qs, upload, apiUrl } from "../api";
 import { shrinkAll } from "../images";
 import { WorklogPreview } from "../components/WorklogPreview";
@@ -10,6 +10,14 @@ import { useAuth } from "../auth";
 import { fmtHM, fmtDate, fmtDateTime, fmtMoney, fmtNum, todayIso } from "../format";
 import { Page, useDebounced, useEntityParam } from "../hooks";
 import { Alert, Badge, Button, Card, ConfirmModal, Empty, Field, FilterChips, Modal, PageHeader, Pagination, QueryState, Table, Tone, useForm, useToast, type Column } from "../ui";
+
+/** Отбор журнала по датам: «месяц» (стрелками, как в табеле) превращается в период с первого по последнее число. */
+const thisMonth = () => todayIso().slice(0, 7);
+const moveMonth = (m: string, delta: number) => { const [y, mo] = m.split("-").map(Number); const n = y * 12 + mo - 1 + delta; return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, "0")}`; };
+const monthBounds = (m: string): [string, string] => {
+  const [y, mo] = m.split("-").map(Number);
+  return [`${m}-01`, `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, "0")}`];
+};
 
 interface FieldMeta {
   name: string; label: string; kind: string; required: boolean; ref: string | null; hint: string; options: { value: string; label: string }[] | null;
@@ -48,7 +56,9 @@ export function cell(f: { name: string; kind: string; options?: FieldMeta["optio
 export type RowActions = (r: Row, done: () => void) => { node: ReactNode; width: number } | null;
 
 /** createExtra: ещё кнопки рядом с «Добавить» (например, «Загрузить из Excel»), видны тем, кто может добавлять. */
-export function Registry({ resource, sub, icon, emptyHint, actions, createExtra }: { resource: string; sub?: string; icon?: LucideIcon; emptyHint?: string; actions?: RowActions; createExtra?: ReactNode }) {
+export function Registry({ resource, sub, icon, emptyHint, actions, createExtra, top }: { resource: string; sub?: string; icon?: LucideIcon; emptyHint?: string; actions?: RowActions; createExtra?: ReactNode;
+  /** что показать над журналом (например, общая цена за тонну в журнале тоннажа) */
+  top?: ReactNode }) {
   const entity = useEntityParam();
   const { me } = useAuth();
   const [sp, setSp] = useSearchParams();
@@ -69,9 +79,11 @@ export function Registry({ resource, sub, icon, emptyHint, actions, createExtra 
   useEffect(() => { if (debounced !== read("q")) change({ q: debounced }); }, [debounced]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // отборы по полям-спискам берутся из описания раздела
+  const month = /^\d{4}-\d{2}$/.test(read("month")) ? read("month") : "";
   const filterFields = useMemo(() => (m?.fields ?? []).filter((f) => f.filter && f.options), [m]);
   const params: Record<string, string | number | boolean | undefined> = {
-    q: read("q"), date_from: read("date_from"), date_to: read("date_to"), state: read("state"), archived: read("archived") === "1",
+    q: read("q"), date_from: month ? monthBounds(month)[0] : read("date_from"), date_to: month ? monthBounds(month)[1] : read("date_to"),
+    state: read("state"), archived: read("archived") === "1",
     legal_entity_id: entity, page: Number(read("page") || 1), page_size: 50,
   };
   for (const f of filterFields) params[f.name] = read(f.name);
@@ -124,6 +136,7 @@ export function Registry({ resource, sub, icon, emptyHint, actions, createExtra 
     <>
       <PageHeader title={m?.title ?? "…"} sub={sub}
         actions={m?.can.create ? <div className="row wrap">{createExtra}<Button variant="primary" icon={Plus} onClick={() => setEdit("new")}>Добавить</Button></div> : undefined} />
+      {top}
       <QueryState q={meta}>
         {m && (
           <Card flush>
@@ -133,11 +146,27 @@ export function Registry({ resource, sub, icon, emptyHint, actions, createExtra 
                 <input className="input" style={{ paddingLeft: 34 }} placeholder="Поиск" aria-label="Поиск" value={text} onChange={(e) => setText(e.target.value)} />
               </div>
               {m.date_field && (
-                <>
-                  <input className="input compact" type="date" aria-label="С даты" value={read("date_from")} onChange={(e) => change({ date_from: e.target.value })} />
-                  <span className="muted">—</span>
-                  <input className="input compact" type="date" aria-label="По дату" value={read("date_to")} onChange={(e) => change({ date_to: e.target.value })} />
-                </>
+                <div className="row reg-dates" style={{ gap: 6 }}>
+                  <div className="seg compact" role="radiogroup" aria-label="Отбор по датам">
+                    <button type="button" role="radio" aria-checked={!!month} className={`seg-btn ${month ? "on" : ""}`}
+                      onClick={() => !month && change({ month: thisMonth(), date_from: "", date_to: "" })}>Месяц</button>
+                    <button type="button" role="radio" aria-checked={!month} className={`seg-btn ${!month ? "on" : ""}`}
+                      onClick={() => month && change({ month: "", date_from: monthBounds(month)[0], date_to: monthBounds(month)[1] })}>Период</button>
+                  </div>
+                  {month ? (
+                    <>
+                      <Button icon={ChevronLeft} aria-label="Прошлый месяц" onClick={() => change({ month: moveMonth(month, -1) })} />
+                      <input className="input compact" type="month" aria-label="Месяц" value={month} onChange={(e) => e.target.value && change({ month: e.target.value })} />
+                      <Button icon={ChevronRight} aria-label="Следующий месяц" onClick={() => change({ month: moveMonth(month, 1) })} />
+                    </>
+                  ) : (
+                    <>
+                      <input className="input compact" type="date" aria-label="С даты" value={read("date_from")} onChange={(e) => change({ date_from: e.target.value })} />
+                      <span className="muted">—</span>
+                      <input className="input compact" type="date" aria-label="По дату" value={read("date_to")} onChange={(e) => change({ date_to: e.target.value })} />
+                    </>
+                  )}
+                </div>
               )}
               {filterFields.map((f) => (
                 <select key={f.name} className="input compact" aria-label={f.label} value={read(f.name)} onChange={(e) => change({ [f.name]: e.target.value })}>
@@ -157,7 +186,7 @@ export function Registry({ resource, sub, icon, emptyHint, actions, createExtra 
             <div style={{ height: 12 }} />
             <QueryState q={list}>
               {list.data && (list.data.items.length === 0 ? (
-                <Empty icon={Icon} title={read("q") || read("state") || read("date_from") || read("date_to") ? "Ничего не найдено" : read("archived") === "1" ? "В архиве пусто" : "Пока пусто"}>
+                <Empty icon={Icon} title={read("q") || read("state") || month || read("date_from") || read("date_to") ? "Ничего не найдено" : read("archived") === "1" ? "В архиве пусто" : "Пока пусто"}>
                   {!read("q") && !read("state") && read("archived") !== "1" ? (m.can.create ? emptyHint ?? "Нажмите «Добавить», чтобы создать первую запись." : emptyHint) : undefined}
                 </Empty>
               ) : (

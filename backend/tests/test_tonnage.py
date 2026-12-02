@@ -145,16 +145,16 @@ def test_driver_attaches_photo_and_note_and_tons_are_read(world, make_client, re
     assert t.tons == Decimal("11.820") and t.tons_source == "read" and t.doc_number == "004512" and t.read_at is not None
     assert t.driver_id == world.d1 and t.legal_entity_id == world.A
     mine = drv.get("/tonnage/mine").json()
-    assert mine["totals"] == {"trips": 1, "tons": 11.82, "pending": 0}
+    assert mine["totals"] == {"trips": 1, "tons": 11.82, "pending": 0, "earned": 0.0}
     row = mine["items"][0]
     assert row["tons"] == 11.82 and row["tons_state"]["text"] == "Прочитан с фото" and "read_note" not in row
 
 
-def test_driver_cannot_set_tons_date_or_other_fields(world, make_client, reads):
+def test_driver_cannot_set_date_source_or_other_fields(world, make_client, reads):
     reads["text"] = "Нетто: 6 340 кг"                                   # программа не уверена
     flag(world, make_client, world.va1)
     drv = make_client("drv1")
-    r = put_ticket(drv, world.va1, tons="99", tons_source="manual", ticket_date=(TODAY - dt.timedelta(days=2)).isoformat(), doc_number="X", driver_id=world.d2)
+    r = put_ticket(drv, world.va1, tons_source="manual", ticket_date=(TODAY - dt.timedelta(days=2)).isoformat(), doc_number="X", driver_id=world.d2)
     assert r.status_code == 201, r.text
     t = tickets()[0]
     assert t.tons is None and t.tons_source == "" and t.doc_number == "" and t.driver_id == world.d1       # лишнее отброшено, вес не взят из запроса
@@ -190,7 +190,7 @@ def test_unreadable_photo_leaves_tons_empty_for_staff(world, make_client, reads)
     t = tickets()[0]
     assert t.tons is None and t.read_at is not None and "не удалось" in t.read_note
     mine = drv.get("/tonnage/mine").json()
-    assert mine["totals"] == {"trips": 1, "tons": 0.0, "pending": 1}
+    assert mine["totals"] == {"trips": 1, "tons": 0.0, "pending": 1, "earned": 0.0}
     assert mine["items"][0]["tons_state"]["text"] == "Нужно внести"
     # диспетчер видит подсказку и вписывает вес по фото
     d = make_client("disp_a")
@@ -399,3 +399,38 @@ def test_without_tesseract_the_ticket_is_saved_and_waits_for_staff(world, make_c
     assert put_ticket(make_client("drv1"), world.va1).status_code == 201
     t = tickets()[0]
     assert t.tons is None and "не включено" in t.read_note and t.read_at is not None
+
+
+# ---------------------------------------------------------------- тонны вручную, заработок водителя, общая цена за тонну
+
+def test_driver_types_tons_without_photo_and_sees_earnings(world, make_client, reads):
+    from tests.test_ton_pay import ton_driver
+    flag(world, make_client, world.va1)
+    d, _ = ton_driver(world, make_client, rate=600)
+    drv = make_client("drv1")
+    me = drv.get("/auth/me").json()
+    assert me["features"]["by_tons"] is True
+    # ни фото, ни тонн — нельзя
+    r = put_ticket(drv, world.va1, files=[])
+    assert r.status_code == 422 and r.json()["code"] == "no_file"
+    # общая цена за тонну журнала подставляется в новый талон (у машины своей цены нет)
+    assert make_client("drv1").call("PUT", "/tonnage/price", json={"price": "3814.90"}).status_code == 403
+    assert d.call("PUT", "/tonnage/price", json={"price": "3814.90"}).json()["price"] == 3814.9
+    assert d.get("/tonnage/price").json() == {"price": 3814.9, "can_edit": True}
+    # тонны вписаны вручную: фото не нужно, программа ничего не перечитывает
+    r = put_ticket(drv, world.va1, files=[], tons="10.86", note="вручную")
+    assert r.status_code == 201, r.text
+    t = tickets()[-1]
+    assert t.tons == Decimal("10.860") and t.tons_source == "driver" and t.price == Decimal("3814.90") and t.read_at is None
+    mine = drv.get("/tonnage/mine").json()
+    assert mine["totals"]["earned"] == 6516.0 and mine["pay"]["rate"] == 600.0
+    item = mine["items"][0]
+    assert item["earned"] == 6516.0 and item["earned_rate"] == 600.0 and item["own"] is True
+    # в журнале видно, что вес ввёл водитель, и стоимость рейса по общей цене
+    row = next(x for x in d.get("/weigh_tickets").json()["items"] if x["id"] == t.id)
+    assert row["tons_state"]["text"] == "Ввёл водитель" and row["cost"] == round(10.86 * 3814.90, 2)
+    # новая цена с начала месяца — пересчитываются и уже внесённые талоны
+    r = d.call("PUT", "/tonnage/price", json={"price": "4000", "apply_from": TODAY.replace(day=1).isoformat()}).json()
+    assert r["changed"] >= 1 and tickets()[-1].price == Decimal("4000.00")
+    # цену можно убрать: тогда снова берётся цена из карточки машины
+    assert d.call("PUT", "/tonnage/price", json={"price": None}).json()["price"] is None

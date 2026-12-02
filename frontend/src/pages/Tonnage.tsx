@@ -1,15 +1,16 @@
-// Тоннаж: талоны весов с полигона. Водитель прикладывает только фото и заметку, тонны программа читает с фото сама.
+// Тоннаж: талоны весов с полигона. Водитель либо фотографирует талон (тонны программа читает с фото сама), либо вписывает тонны
+// вручную (тогда фото не обязательно). После ввода сразу видно, сколько заработано: тонны × ставка за тонну из тарифа.
 // Здесь вкладка водителя («/tonnage»: талоны за месяц, итог) и то, что нужно главной странице: окно внесения талона и блок «Тоннаж за месяц».
 // Журнал для диспетчера и директора — общий раздел «Журнал тоннажа» (Registry), отчёт по машинам — «Отчёты → Тоннаж за месяц».
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, ChevronLeft, ChevronRight, Trash2, Truck, Weight, X } from "lucide-react";
-import { ApiError, get, post, upload, errorText } from "../api";
+import { Camera, Check, ChevronLeft, ChevronRight, Keyboard, Pencil, Trash2, Truck, Wallet, Weight, X } from "lucide-react";
+import { ApiError, get, post, put, upload, errorText } from "../api";
 import { shrinkAll } from "../images";
 import { enqueue, isOffline, outboxAvailable } from "../outbox";
 import { OutboxList } from "../components/Outbox";
-import { fmtDate, fmtNum, plural } from "../format";
+import { fmtDate, fmtMoney, fmtNum, plural } from "../format";
 import { Alert, Badge, Button, Card, ConfirmModal, Empty, Field, Modal, PageHeader, QueryState, Spinner, useForm, useToast } from "../ui";
 import { EntryPhotos, newId, plateOf, type Entry } from "./Entries";
 import { currentMonth, shiftMonth } from "./Timesheet";
@@ -18,7 +19,9 @@ export interface TonnageData {
   vehicles: { id: number; label: string; legal_entity_id: number }[];
   items: Entry[]; today: string; max_photos: number; delete_hours: number;
   month: string; month_label: string; prev_month: string; is_current: boolean;
-  totals: { trips: number; tons: number; pending: number };
+  totals: { trips: number; tons: number; pending: number; earned?: number };
+  /** тариф водителя за тонну; null — суммы водителю не показываются, rate_text пустой — тариф не назначен */
+  pay?: { rate_text: string; rate: number | null } | null;
   can: { create: boolean };
 }
 
@@ -52,15 +55,23 @@ export function TicketModal({ data, onClose, onDone }: { data: TonnageData; onCl
   const [files, setFiles] = useState<File[]>([]);
   const [queued, setQueued] = useState(false);
   const [general, setGeneral] = useState("");
-  const f = useForm({ vehicle_id: String(data.vehicles[0]?.id ?? ""), note: "" });
+  // два способа: сфотографировать талон или вписать тонны руками (тогда фото не обязательно)
+  const [mode, setMode] = useState<"photo" | "tons">("photo");
+  const f = useForm({ vehicle_id: String(data.vehicles[0]?.id ?? ""), note: "", tons: "" });
   const urls = useMemo(() => files.map((x) => URL.createObjectURL(x)), [files]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
   const vehicle = data.vehicles.find((v) => String(v.id) === f.values.vehicle_id);
+  const typed = mode === "tons";
+  const tons = Number(f.values.tons.replace(",", ".").replace(/\s/g, ""));
+  const tonsOk = f.values.tons.trim() !== "" && Number.isFinite(tons) && tons > 0;
 
   const send = useMutation({
     mutationFn: async () => {
-      if (!files.length) throw new ApiError(422, "no_file", "Приложите фото талона", "files");
-      const body = { vehicle_id: Number(f.values.vehicle_id), ticket_date: data.today, note: f.values.note, client_id: clientId };
+      if (typed) {
+        if (!tonsOk) throw new ApiError(422, "validation", "Впишите, сколько тонн в талоне", "tons");
+      } else if (!files.length) throw new ApiError(422, "no_file", "Сфотографируйте талон или выберите «Ввести тонны»", "files");
+      const body: Record<string, unknown> = { vehicle_id: Number(f.values.vehicle_id), ticket_date: data.today, note: f.values.note, client_id: clientId };
+      if (typed) body.tons = tons;
       const form = new FormData();
       form.set("data", JSON.stringify(body));
       files.forEach((x) => form.append("files", x));
@@ -69,14 +80,14 @@ export function TicketModal({ data, onClose, onDone }: { data: TonnageData; onCl
         return { queued: false };
       } catch (e) {
         if (!isOffline(e) || !outboxAvailable()) throw e;
-        await enqueue({ kind: "ticket", title: `Талон весов · ${plateOf(vehicle?.label ?? "")}`, url: "/entries/mine/ticket", fields: { data: JSON.stringify(body) }, files: files.map((x) => ({ name: x.name, blob: x })) });
+        await enqueue({ kind: "ticket", title: `Талон весов · ${plateOf(vehicle?.label ?? "")}${typed ? ` · ${fmtNum(tons, 3)} т` : ""}`, url: "/entries/mine/ticket", fields: { data: JSON.stringify(body) }, files: files.map((x) => ({ name: x.name, blob: x })) });
         return { queued: true };
       }
     },
     onSuccess: (r) => {
       onDone();
       if (r.queued) setQueued(true);
-      else { toast.success("Талон принят. Тонны программа прочитает с фото сама"); onClose(); }
+      else { toast.success(typed ? `Талон принят: ${fmtNum(tons, 3)} т` : "Талон принят. Тонны программа прочитает с фото сама"); onClose(); }
     },
     onError: (e) => { f.fail(e); setGeneral(e instanceof ApiError && (e.field || e.fields) ? "" : errorText(e)); },
   });
@@ -104,9 +115,24 @@ export function TicketModal({ data, onClose, onDone }: { data: TonnageData; onCl
       footer={<><Button onClick={onClose}>Отмена</Button><Button variant="primary" loading={send.isPending} onClick={() => { f.clear(); setGeneral(""); send.mutate(); }}>Отправить талон</Button></>}>
       <div className="stack">
         {general && <Alert tone="error">{general}</Alert>}
+        <div className="seg ticket-mode" role="radiogroup" aria-label="Как внести талон">
+          <button type="button" role="radio" aria-checked={!typed} className={`seg-btn ${!typed ? "on" : ""}`} onClick={() => { setMode("photo"); f.clear(); }}>
+            <Camera size={16} aria-hidden /> Фото талона</button>
+          <button type="button" role="radio" aria-checked={typed} className={`seg-btn ${typed ? "on" : ""}`} onClick={() => { setMode("tons"); f.clear(); }}>
+            <Keyboard size={16} aria-hidden /> Ввести тонны</button>
+        </div>
+        {typed && (
+          <Field label="Сколько тонн в талоне (нетто)" error={f.errors.tons} hint="Только вес нетто, например 8,45. Брутто и тару писать не нужно">
+            <input className="input ticket-tons" inputMode="decimal" autoFocus value={f.values.tons} placeholder="0,000"
+              onChange={(e) => f.set("tons", e.target.value.replace(/[^\d.,]/g, ""))} />
+          </Field>
+        )}
+        {typed && tonsOk && data.pay?.rate && (
+          <div className="ticket-earn"><Wallet size={16} aria-hidden /> {fmtNum(tons, 3)} т × {fmtMoney(data.pay.rate)} ₽ = <strong>{fmtMoney(Math.round(tons * data.pay.rate * 100) / 100)} ₽</strong></div>
+        )}
         <div className="job-stage">
-          <strong>Фото талона</strong>
-          <span className="muted small">Сфотографируйте талон с полигона целиком, чтобы были видны брутто, тара и нетто. Тонны программа прочитает сама.</span>
+          <strong>Фото талона{typed && <span className="muted small" style={{ fontWeight: 400 }}> · можно не прикладывать</span>}</strong>
+          {!typed && <span className="muted small">Сфотографируйте талон с полигона целиком, чтобы были видны брутто, тара и нетто. Тонны программа прочитает сама.</span>}
           {files.length > 0 && (
             <div className="scan-grid job-thumbs">
               {files.map((x, i) => (
@@ -119,7 +145,7 @@ export function TicketModal({ data, onClose, onDone }: { data: TonnageData; onCl
           )}
           {f.errors.files && <span className="err" role="alert" style={{ color: "var(--error)", fontSize: 12 }}>{f.errors.files}</span>}
           <input ref={input} type="file" accept="image/*" multiple hidden onChange={(e) => { const chosen = Array.from(e.target.files ?? []); e.target.value = ""; void pick(chosen); }} />
-          {files.length < data.max_photos && <div className="row" style={{ alignSelf: "stretch" }}><Button icon={Camera} size="lg" onClick={() => input.current?.click()}>{files.length ? "Ещё фото" : "Сфотографировать талон"}</Button></div>}
+          {files.length < data.max_photos && <div className="row" style={{ alignSelf: "stretch" }}><Button icon={Camera} size={typed ? undefined : "lg"} onClick={() => input.current?.click()}>{files.length ? "Ещё фото" : "Сфотографировать талон"}</Button></div>}
         </div>
         {data.vehicles.length > 1 && (
           <Field label="Машина" error={f.errors.vehicle_id}>
@@ -158,6 +184,8 @@ export function TicketCard({ e, onChanged }: { e: Entry; onChanged: () => void }
         </div>
         {stateBadge(e)}
       </div>
+      {e.earned != null && <div className="ticket-earn"><Wallet size={15} aria-hidden /> Заработано: <strong>{fmtMoney(e.earned)} ₽</strong>
+        <span className="muted small">{fmtNum(e.tons ?? 0, 3)} т × {fmtMoney(e.earned_rate ?? 0)} ₽</span></div>}
       {e.note && <div className="job-body"><div className="job-note">{e.note}</div></div>}
       {(e.pics.length > 0 || e.can.photo) && <div className="job-photos single"><EntryPhotos e={e} onChanged={onChanged} /></div>}
       {e.can.delete && (
@@ -186,7 +214,7 @@ export function Tonnage() {
   const d = q.data;
   return (
     <>
-      <PageHeader title="Тоннаж" sub="Талоны весов с полигона: сфотографируйте талон после каждой ходки"
+      <PageHeader title="Тоннаж" sub="Талоны весов с полигона: после каждой ходки сфотографируйте талон или впишите тонны. Сумма считается сразу по ставке за тонну"
         actions={d?.can.create ? <Button variant="primary" icon={Camera} onClick={() => setForm(true)}>Талон весов</Button> : undefined} />
       <div className="stack">
         <OutboxList />
@@ -205,11 +233,12 @@ export function Tonnage() {
                 <div className="ton-kpis" aria-label="Итог за месяц">
                   <Card><span className="muted small">Привезено за месяц</span><span className="pay-big">{fmtNum(d.totals.tons, 2)} т</span></Card>
                   <Card><span className="muted small">Ходок</span><span className="pay-big">{d.totals.trips}</span></Card>
+                  {d.pay && <Card><span className="muted small">Заработано за тонны</span><span className="pay-big">{fmtMoney(d.totals.earned ?? 0)} ₽</span><span className="muted small">{d.pay.rate_text || "ставка за тонну не назначена"}</span></Card>}
                   {d.totals.pending > 0 && <Card><span className="muted small">Ждут веса</span><span className="pay-big">{d.totals.pending}</span><span className="muted small">диспетчер впишет по фото</span></Card>}
                 </div>
               )}
               {d.items.length === 0 && d.vehicles.length > 0 ? (
-                <Card><Empty icon={Weight} title={d.is_current ? "В этом месяце талонов пока нет" : "В этом месяце талонов не было"}>{d.is_current ? "После ходки на полигон нажмите «Талон весов» и сфотографируйте талон." : undefined}</Empty></Card>
+                <Card><Empty icon={Weight} title={d.is_current ? "В этом месяце талонов пока нет" : "В этом месяце талонов не было"}>{d.is_current ? "После ходки на полигон нажмите «Талон весов»: сфотографируйте талон или впишите тонны." : undefined}</Empty></Card>
               ) : (
                 <div className="job-list">{d.items.map((e) => <TicketCard key={e.id} e={e} onChanged={refresh} />)}</div>
               )}
@@ -237,6 +266,7 @@ export function TonnageBlock({ onAdd }: { onAdd: () => void }) {
       <div className="ton-kpis">
         <Card><span className="muted small">Привезено</span><span className="pay-big">{fmtNum(d.totals.tons, 2)} т</span></Card>
         <Card><span className="muted small">Ходок</span><span className="pay-big">{d.totals.trips}</span></Card>
+        {d.pay && <Card><span className="muted small">Заработано</span><span className="pay-big">{fmtMoney(d.totals.earned ?? 0)} ₽</span></Card>}
         {d.totals.pending > 0 && <Card><span className="muted small">Ждут веса</span><span className="pay-big">{d.totals.pending}</span></Card>}
       </div>
       {d.items.length === 0
@@ -244,5 +274,69 @@ export function TonnageBlock({ onAdd }: { onAdd: () => void }) {
         : <div className="job-list">{d.items.slice(0, 3).map((e) => <TicketCard key={e.id} e={e} onChanged={refresh} />)}</div>}
       {d.items.length > 3 && <p className="muted small">Показаны последние 3 из {trips(d.items.length)}. <Link to="/tonnage">Открыть все</Link></p>}
     </section>
+  );
+}
+
+/* ---------------- журнал тоннажа: общая цена за тонну ---------------- */
+
+/** Цена за тонну для всех новых талонов (почти всегда одна). Её видно над журналом, поменять может тот, кто правит талоны.
+ *  Водитель вносит талон — цена подставляется сама, и «Стоимость рейса» считается сразу, как появятся тонны. */
+export function TonPriceBox() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["ton-price"], queryFn: () => get<{ price: number | null; can_edit: boolean }>("/tonnage/price") });
+  const [edit, setEdit] = useState(false);
+  const [value, setValue] = useState("");
+  const [apply, setApply] = useState(false);
+  const [from, setFrom] = useState(`${currentMonth()}-01`);
+  const [err, setErr] = useState("");
+  const save = useMutation({
+    mutationFn: () => {
+      const raw = value.replace(/\s/g, "").replace(",", ".");
+      const price = raw === "" ? null : Number(raw);
+      if (price !== null && (!Number.isFinite(price) || price < 0)) throw new ApiError(422, "validation", "Впишите цену числом, например 3814,90", "price");
+      return put<{ price: number | null; changed: number }>("/tonnage/price", { price, apply_from: apply && price !== null ? from : null });
+    },
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["ton-price"] });
+      qc.invalidateQueries({ queryKey: ["reg", "weigh_tickets"] });
+      toast.success(r.price === null ? "Общая цена убрана: берётся цена из карточки машины"
+        : `Цена за тонну: ${fmtMoney(r.price)} ₽${r.changed ? `. Пересчитано талонов: ${r.changed}` : ""}`);
+      setEdit(false); setErr("");
+    },
+    onError: (e) => setErr(errorText(e)),
+  });
+  const d = q.data;
+  if (!d) return null;
+  return (
+    <Card>
+      <div className="ton-price">
+        <span className="ton-price-ico" aria-hidden><Wallet size={20} /></span>
+        <div className="ton-price-main">
+          <span className="muted small">Цена за тонну для новых талонов</span>
+          {!edit ? (
+            <strong className="ton-price-val">{d.price !== null ? `${fmtMoney(d.price)} ₽` : <span className="muted">не задана — берётся из карточки машины</span>}</strong>
+          ) : (
+            <div className="stack-sm">
+              <div className="row wrap" style={{ gap: 8 }}>
+                <input className="input compact" inputMode="decimal" autoFocus aria-label="Цена за тонну, ₽" placeholder="например 3814,90" value={value}
+                  onChange={(e) => setValue(e.target.value.replace(/[^\d.,\s]/g, ""))} onKeyDown={(e) => e.key === "Enter" && save.mutate()} style={{ maxWidth: 180 }} />
+                <span>₽ за тонну</span>
+              </div>
+              <label className="check"><input type="checkbox" checked={apply} onChange={(e) => setApply(e.target.checked)} /> Поставить эту цену и уже внесённым талонам с</label>
+              {apply && <input className="input compact" type="date" aria-label="С какого дня" value={from} onChange={(e) => setFrom(e.target.value)} style={{ maxWidth: 180 }} />}
+              {err && <span className="err" role="alert">{err}</span>}
+            </div>
+          )}
+          <span className="muted small">Подставляется в каждый новый талон сама: водитель вносит тонны — стоимость рейса видна сразу. В отдельном талоне цену можно поправить.</span>
+        </div>
+        {d.can_edit && (!edit
+          ? <Button icon={Pencil} onClick={() => { setValue(d.price !== null ? String(d.price).replace(".", ",") : ""); setApply(false); setErr(""); setEdit(true); }}>Изменить</Button>
+          : <div className="row" style={{ gap: 6 }}>
+              <Button onClick={() => setEdit(false)}>Отмена</Button>
+              <Button variant="primary" icon={Check} loading={save.isPending} onClick={() => save.mutate()}>Сохранить</Button>
+            </div>)}
+      </div>
+    </Card>
   );
 }

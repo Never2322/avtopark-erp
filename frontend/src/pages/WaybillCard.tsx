@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Ban, CheckCircle2, Pencil, Play, Wrench } from "lucide-react";
-import { get, patch, post } from "../api";
+import { ArrowLeft, Ban, CheckCircle2, FileSpreadsheet, Pencil, Play, Wrench } from "lucide-react";
+import { apiUrl, get, patch, post } from "../api";
 import { useAuth } from "../auth";
 import { fmtDate, fmtDateTime, fmtNum } from "../format";
 import { useDriverOptions, VehicleSelect } from "../components/pickers";
@@ -189,6 +189,8 @@ export function WaybillCard() {
         title={<span className="row wrap" style={{ gap: 12 }}>Путевой лист №{w.number_label}<WaybillStatus code={w.status} label={w.status_label} /></span>}
         sub={`${w.vehicle.plate} · ${w.driver.name} · ${fmtDate(w.work_date)}, ${w.shift_label.toLowerCase()} смена`}
         actions={<>
+          <a className="btn" href={apiUrl(`/waybills/${w.id}/form.xlsx`)} download title="Путевой лист грузового автомобиля, форма № 4-С: распечатать и подписать">
+            <FileSpreadsheet size={16} aria-hidden /> Форма 4-С</a>
           {w.actions.open && <Button variant="primary" icon={Play} onClick={() => setModal("open")}>Открыть лист</Button>}
           {w.actions.close && <Button variant="primary" icon={CheckCircle2} onClick={() => setModal("close")}>Закрыть лист</Button>}
           {w.actions.edit && <Button icon={Pencil} onClick={() => setModal("edit")}>Изменить</Button>}

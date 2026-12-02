@@ -205,3 +205,26 @@ def test_waybill_filters(make_client, world):
     assert disp.get("/waybills", params={"status": "active"}).json()["total"] == 2
     assert disp.get("/waybills", params={"status": "zzz"}).status_code == 422
     assert disp.get("/waybills", params={"q": str(a["number"])}).json()["total"] >= 1
+
+
+def test_form_4c_has_number_vehicle_driver_and_run(make_client, world):
+    """Путевой лист по форме № 4-С в Excel: номер, машина, водитель, выезд и возвращение с одометром, горючее."""
+    import io as _io
+
+    from openpyxl import load_workbook
+
+    disp = make_client("disp_a")
+    wb = make(disp, world.va1, world.d1, route="Склад — объект", work_site="ООО Север")
+    disp.post(f"/waybills/{wb['id']}/open", {"fuel_start_l": 80})
+    disp.post(f"/waybills/{wb['id']}/close", {"end_km": 1180.5, "fuel_added_l": 40, "fuel_end_l": 60})
+    r = disp.get(f"/waybills/{wb['id']}/form.xlsx")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert f'putevoy-list-{wb["number_label"]}.xlsx' in r.headers["content-disposition"]
+    ws = load_workbook(_io.BytesIO(r.content)).worksheets[0]
+    assert ws["BV1"].value == "ПУТЕВОЙ ЛИСТ" and ws["CZ3"].value == wb["number"]
+    assert ws["AE9"].value == "А001АА54" and ws["H10"].value.startswith("Первый")
+    assert ws["EO13"].value == 1000 and ws["EO17"].value == 1180.5                    # одометр при выезде и возвращении
+    assert (ws["DY25"].value, ws["DO25"].value, ws["EH25"].value) == (80, 40, 60)      # остаток при выезде, выдано, остаток при возвращении
+    assert ws["A36"].value == "ООО Север" and ws["AT36"].value == "Склад — объект"
+    # чужой лист не отдаётся
+    assert make_client("dir_b").get(f"/waybills/{wb['id']}/form.xlsx").status_code == 404

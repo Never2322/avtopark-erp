@@ -22,7 +22,7 @@ import { Empty } from "../ui";
 /** sub: заголовок подраздела внутри группы (есть у каждого пункта подраздела, показывается над первым видимым: если первый скрыт правами, заголовок не пропадает); words: как ещё люди называют этот раздел (для поиска). */
 export interface Item { id?: string; to: string; label: string; icon: LucideIcon; any: string[]; end?: boolean; badge?: "pending" | "reminders" | "news" | "chat"; unless?: string[]; all?: string[]; feature?: Feat | Feat[]; noFeature?: Feat; sub?: string; words?: string }
 /** Что включено человеку по закреплённой машине: тоннаж, счётчик ходок (самосвал), маршруты, мусоровоз. */
-type Feat = "tonnage" | "hauls" | "routes" | "garbage";
+type Feat = "tonnage" | "hauls" | "routes" | "garbage" | "by_tons";
 export interface Group { key: string; title: string; icon: LucideIcon; tone: string; items: Item[]; flat?: boolean }
 
 const sectionItems = (...keys: string[]): Item[] =>
@@ -136,7 +136,8 @@ const NAV: Group[] = [
     items: [
       { to: "/employees", label: "Сотрудники", icon: Users, any: ["employees.view"], words: "люди водители работники личные дела документы права медосмотр" },
       { to: "/timesheet", label: "Табель", icon: CalendarDays, any: ["timesheet.view"], words: "часы зарплата выходы учёт времени" },
-      { to: "/my-time", label: "Мои часы", icon: Hourglass, any: ["worklog.view_own"], unless: ["worklog.view"], words: "заработок зарплата" },
+      { to: "/my-time", label: "Мои часы", icon: Hourglass, any: ["worklog.view_own"], unless: ["worklog.view"], noFeature: "by_tons", words: "заработок зарплата" },
+      { id: "my-tons", to: "/my-time", label: "Мои тонны", icon: Weight, any: ["worklog.view_own"], unless: ["worklog.view"], feature: "by_tons", words: "заработок зарплата тонны мусоровоз" },
       { to: "/hours-entry", label: "Внести часы", icon: Hourglass, any: ["worklog.enter"], unless: ["worklog.create"], words: "ремонт механик" },
       { to: "/attendance", label: "Выход на работу", icon: UserCheck, any: ["attendance.view", "attendance.mark_own"], words: "отметка явка смена" },
       ...sectionItems("worklog", "employee_events"),

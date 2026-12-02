@@ -63,6 +63,7 @@ import { StockMoves } from "./pages/StockMoves";
 import { ReportsIndex, ReportView } from "./pages/Reports";
 import { GarbageSalary } from "./pages/GarbageSalary";
 import { FuelCosts } from "./pages/FuelCosts";
+import { TonPriceBox } from "./pages/Tonnage";
 import { WorkDayButton } from "./components/WorkDayModal";
 import { Expenses } from "./pages/Expenses";
 import { VehicleCosts } from "./pages/VehicleCosts";
@@ -158,7 +159,8 @@ export function App() {
         {SECTIONS.map((x) => (
           <Route key={x.key} path={x.path} element={<Guard any={[`${x.key}.view`]}><Registry resource={x.key} sub={x.sub} icon={x.icon} emptyHint={x.empty} actions={tradeActions(x.key)}
             createExtra={x.key === "weigh_tickets" ? <Link className="btn" to="/weigh-tickets/import"><FileSpreadsheet size={16} aria-hidden /> Загрузить из Excel</Link>
-              : x.key === "worklog" ? <WorkDayButton /> : undefined} /></Guard>} />
+              : x.key === "worklog" ? <WorkDayButton /> : undefined}
+            top={x.key === "weigh_tickets" ? <TonPriceBox /> : undefined} /></Guard>} />
         ))}
         <Route path="entities" element={<Guard any={["legal_entities.view"]}><Entities /></Guard>} />
         <Route path="users" element={<Guard any={["users.view"]}><Users /></Guard>} />

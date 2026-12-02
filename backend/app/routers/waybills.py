@@ -4,6 +4,7 @@ import datetime as dt
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +17,7 @@ from app.deps import Principal, current, require
 from app.enums import READING_KINDS, VEHICLE_STATUSES, WAYBILL_SHIFTS, WAYBILL_STATUSES
 from app.models import Employee, User, Vehicle, VehicleReading, Waybill, WaybillCorrection
 from app.services import access
+from app.services import waybill_form as waybill_form_svc
 from app.services.numbering import next_number
 from app.services.readings import add_reading, correct_reading, effective
 from app.services.vehicles import assigned_vehicle_ids, employee_in_entity
@@ -261,6 +263,18 @@ def list_waybills(q: str = "", status: str = "", vehicle_id: int | None = None, 
 @router.get("/{wid}")
 def read_waybill(wid: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
     return out(db, p, get_waybill(db, p, wid), detailed=True)
+
+
+@router.get("/{wid}/form.xlsx")
+def waybill_form(wid: int, p: Principal = Depends(current), db: Session = Depends(get_db)):
+    """Путевой лист по форме № 4-С (грузовой автомобиль) в Excel: распечатать и подписать."""
+    w = get_waybill(db, p, wid)
+    data = waybill_form_svc.build(db, w)
+    name = f"putevoy-list-{number_label(w)}.xlsx"
+    audit.log(db, p, "waybill.form", "waybill", w.id, w.legal_entity_id, number=number_label(w))
+    db.commit()
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---------------------------------------------------------------- действия

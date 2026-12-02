@@ -866,7 +866,7 @@ class FuelFill(Audited, Voidable, Base):
 
 class WeighTicket(Audited, Voidable, Base):
     """Талон весов с полигона: одна ходка. Водитель прикладывает только фото и заметку; тоннаж программа читает с фото сама
-    (tons_source «read») или его вносит сотрудник, глядя на фото («manual»). Пока тоннаж пуст, талон в отчёт не входит, а считается отдельно."""
+    (tons_source «read») или его вносит сотрудник, глядя на фото («manual»), или водитель вписывает тонны сам вместо фото («driver»). Пока тоннаж пуст, талон в отчёт не входит, а считается отдельно."""
     __tablename__ = "weigh_tickets"
     id: Mapped[int] = mapped_column(primary_key=True)
     legal_entity_id: Mapped[int] = mapped_column(ForeignKey("legal_entities.id"), index=True)
@@ -885,7 +885,7 @@ class WeighTicket(Audited, Voidable, Base):
     __table_args__ = (
         CheckConstraint("tons IS NULL OR (tons > 0 AND tons <= 200)", name="tons"),
         CheckConstraint("price IS NULL OR price >= 0", name="price"),
-        CheckConstraint("tons_source IN ('', 'read', 'manual')", name="tons_source"),
+        CheckConstraint("tons_source IN ('', 'read', 'manual', 'driver')", name="tons_source"),
         Index("ix_weigh_tickets_vehicle_date", "vehicle_id", "ticket_date"),
         Index("uq_weigh_tickets_client", "created_by_id", "client_id", unique=True, postgresql_where=text("client_id <> ''")),
     )

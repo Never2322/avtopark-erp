@@ -57,7 +57,9 @@ KINDS = {
     "ticket": Kind("ticket", "weigh_tickets", WeighTicket, "weigh_ticket_id", "ticket_date", "Талон весов"),
 }
 LISTED = ("trip", "fuel")            # эти виды идут в «Мои записи» и в ленту; талоны весов живут на своей вкладке «Тоннаж»
-TICKET_FIELDS = ("vehicle_id", "ticket_date", "note")    # водитель в талоне задаёт только машину и заметку (дата ставится сама); тонны читаются с фото
+# водитель в талоне задаёт машину и заметку (дата ставится сама) и одно из двух: фото талона (тонны программа прочитает сама)
+# или тонны вручную (тогда фото не обязательно)
+TICKET_FIELDS = ("vehicle_id", "ticket_date", "note", "tons")
 
 
 def kind_of(kind: str) -> Kind:
@@ -207,9 +209,13 @@ def add_mine(kind: str, background: BackgroundTasks, data: str = Form(...), file
     cid = str(raw.get("client_id") or "")[:64]
     body = {key: val for key, val in raw.items() if key not in ("driver_id", "legal_entity_id", "client_id")}
     ticket = k.key == "ticket"
+    typed = False                         # тонны вписаны вручную: фото не обязательно и не перечитывается
     if ticket:
         body = {key: val for key, val in body.items() if key in TICKET_FIELDS}
         body.setdefault("ticket_date", job_today().isoformat())
+        if body.get("tons") in (None, ""):
+            body.pop("tons", None)
+        typed = "tons" in body
     prepared = read_uploads(files, images_only=True, required=False)
     if len(prepared) > ENTRY_MAX_PHOTOS:
         raise fail(422, "too_many_photos", f"Не больше {ENTRY_MAX_PHOTOS} фото к одной записи", "files")
@@ -218,11 +224,11 @@ def add_mine(kind: str, background: BackgroundTasks, data: str = Form(...), file
         # та же отправка пришла второй раз (телефон не получил ответ): записи не дублируем, но дозагружаем фото, если их ещё нет
         if prepared and not live_photos(db, k, [dup.id]).get(dup.id) and own_fresh(db, p, k, dup):
             attach_photos(db, p, k, dup, prepared)
-            if ticket:
+            if ticket and dup.tons is None:
                 background.add_task(weigh_svc.read_ticket, dup.id)
         return {"item": item_out(db, p, k, dup), "warnings": [], "duplicate": True}
-    if ticket and not prepared:
-        raise fail(422, "no_file", "Приложите фото талона", "files")
+    if ticket and not prepared and not typed:
+        raise fail(422, "no_file", "Сфотографируйте талон или впишите, сколько в нём тонн", "files")
     try:
         vid = int(body.get("vehicle_id"))
     except (TypeError, ValueError):
@@ -232,7 +238,7 @@ def add_mine(kind: str, background: BackgroundTasks, data: str = Form(...), file
     obj, warnings = save(db, RESOURCES[k.res], p, body, None, code=code, extra={"driver_id": p.employee_id, "client_id": cid})
     if prepared:
         attach_photos(db, p, k, obj, prepared)
-    if ticket:
+    if ticket and not typed and prepared:
         background.add_task(weigh_svc.read_ticket, obj.id)
     return {"item": item_out(db, p, k, obj), "warnings": warnings, "duplicate": False}
 
