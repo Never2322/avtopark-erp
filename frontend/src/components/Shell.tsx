@@ -409,6 +409,7 @@ export function Shell() {
       <div className="main">
         <header className="topbar">
           <button className="btn ghost icon-btn burger" onClick={() => setOpen(true)} aria-label="Открыть меню"><Menu size={20} /></button>
+          {(isApp() || document.documentElement.classList.contains("in-app")) && <AppClock />}
           {hereTitle && (
             <nav className="where" aria-label="Вы находитесь">
               {here && !here.group.flat && <><span className="where-group">{here.group.title}</span><ChevronRight size={14} aria-hidden className="where-sep" /></>}
@@ -555,4 +556,24 @@ export function Guard({ any, children }: { any: string[]; children: ReactNode })
   const { canAny } = useAuth();
   if (!canAny(...any)) return <Empty icon={ShieldCheck} title="Нет доступа">У вашей роли нет прав на этот раздел. Если это ошибка, обратитесь к администратору.</Empty>;
   return <>{children}</>;
+}
+
+/** Часы в шапке приложения: строка состояния телефона в приложении спрятана, время видно здесь (пояс телефона). */
+function AppClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let t = 0;
+    const tick = () => { setNow(new Date()); t = window.setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50); };
+    t = window.setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50);
+    const wake = () => { if (!document.hidden) setNow(new Date()); };
+    document.addEventListener("visibilitychange", wake);
+    return () => { window.clearTimeout(t); document.removeEventListener("visibilitychange", wake); };
+  }, []);
+  const hhmm = now.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  const day = now.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" }).replace(".", "");
+  return (
+    <time className="app-clock" dateTime={now.toISOString()} title={now.toLocaleString("ru-RU")}>
+      <strong>{hhmm}</strong><span>{day}</span>
+    </time>
+  );
 }

@@ -113,6 +113,10 @@ const androidBridge = () => (window as unknown as { KonturAndroid?: AndroidBridg
 /** Отступ под часы и значки телефона: приложение Android сообщает, насколько интерфейс заходит под строку состояния.
  *  Дальше изменения (поворот экрана) главный экран приложения присылает сам. В старых версиях приложения метода нет — ничего не делаем. */
 export function installSafeArea(): void {
+  if (!androidBridge()) return;
+  // в приложении отступы берём только от него: встроенный браузер Android сообщает env(safe-area-inset-*) в физических
+  // пикселях, и шапка уезжала вниз в несколько раз дальше, чем нужно
+  document.documentElement.classList.add("in-app");
   const raw = androidBridge()?.safeArea?.();
   if (!raw) return;
   const [top, bottom] = raw.split(",").map((x) => Math.max(0, Number(x) || 0));

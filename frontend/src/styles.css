@@ -2678,3 +2678,20 @@ html[data-theme="light"][data-tint="sand"] .login-bg::after { background: linear
 .with-emoji { display: flex; gap: 6px; align-items: flex-start; }
 .with-emoji > .input { flex: 1; min-width: 0; }
 .chat-emoji.below { bottom: auto; top: calc(100% + 6px); left: auto; right: 0; }
+
+/* ---- Приложение Android: отступы только от самого приложения (встроенный браузер сообщает env() в физических пикселях),
+   шапка ниже, часы в шапке (строка состояния телефона спрятана) ---- */
+html.in-app { --safe-top: var(--native-safe-top, 0px); --safe-bottom: var(--native-safe-bottom, 0px); }
+.app-clock { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
+.app-clock strong { font-size: 16px; font-weight: 700; letter-spacing: 0.02em; }
+.app-clock span { font-size: 10.5px; color: var(--text-2); text-transform: lowercase; }
+@media (max-width: 900px) {
+  html.in-app { --topbar-h: 50px; }
+  html.in-app .topbar { gap: 4px; padding-left: 6px; padding-right: 8px; }
+  html.in-app .topbar .where { display: none; }
+  html.in-app .topbar .topbar-entity { min-width: 0; width: auto; max-width: 112px; flex: 0 1 112px; }
+  html.in-app .topbar .burger { flex: none; }
+  html.in-app .topbar .user-menu > .btn { padding-left: 6px; padding-right: 6px; gap: 2px; }
+  html.in-app .topbar .user-menu > .btn > svg:last-child { display: none; }
+}
+@media (max-width: 360px) { .app-clock span { display: none; } }
