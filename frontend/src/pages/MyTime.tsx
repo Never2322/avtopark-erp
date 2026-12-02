@@ -58,13 +58,15 @@ export function MyTime() {
               ) : (
                 <Card><span className="muted small">Работа</span><strong className="pay-big">{fmtHM(d.totals.work_h)} ч</strong><span>{fmtMoney(d.totals.work)} ₽</span></Card>
               )}
-              <Card><span className="muted small">Ремонт</span><strong className="pay-big">{fmtHM(d.totals.repair_h)} ч</strong><span>{fmtMoney(d.totals.repair)} ₽</span></Card>
-              <Card><span className="muted small">Итого за {d.title}</span><strong className="pay-big">{fmtMoney(d.totals.total)} ₽</strong><span className="muted small">до вычета налогов</span></Card>
+              {(!d.tonnage || d.totals.repair_h > 0) && <Card><span className="muted small">Ремонт</span><strong className="pay-big">{fmtHM(d.totals.repair_h)} ч</strong><span>{fmtMoney(d.totals.repair)} ₽</span></Card>}
+              <Card><span className="muted small">Итого за {d.title}</span><strong className="pay-big">{fmtMoney(d.tonnage ? d.tonnage.tons_amount + d.totals.repair : d.totals.total)} ₽</strong><span className="muted small">до вычета налогов</span></Card>
             </div>
             {!d.tonnage && <p className="muted small">Ваши тарифы. Работа: {tariffText(d.tariffs.work)}. Ремонт: {tariffText(d.tariffs.repair)}.</p>}
             {d.tonnage && (
               <Alert tone="info">
-                Оплата за тонны: {fmtNum(d.tonnage.tons, 2)} т ({d.tonnage.tons_rate_text || `${fmtMoney(d.tonnage.tons_rate)} ₽/т`}) = {fmtMoney(d.tonnage.tons_amount)} ₽. Тонны берутся с талонов весов.{d.totals.work_h > 0 && <> Часы работы ({fmtHM(d.totals.work_h)} ч) записываются, но отдельно не оплачиваются.</>}
+                {d.tonnage.tons_rate_text
+                  ? <>Оплата за тонны: {fmtNum(d.tonnage.tons, 2)} т ({d.tonnage.tons_rate_text}) = {fmtMoney(d.tonnage.tons_amount)} ₽. Тонны берутся с талонов весов.</>
+                  : <>Привезено {fmtNum(d.tonnage.tons, 2)} т. Ставка за тонну вам пока не назначена, поэтому сумма не считается: скажите директору.</>}{d.totals.work_h > 0 && <> Часы работы ({fmtHM(d.totals.work_h)} ч) записываются, но отдельно не оплачиваются.</>}
                 {d.tonnage.tons_pending > 0 && <> Талонов без веса: {d.tonnage.tons_pending}. Они оплатятся, когда вес внесут.</>}
               </Alert>
             )}

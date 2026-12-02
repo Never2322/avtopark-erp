@@ -52,7 +52,8 @@ def me_payload(db: Session, p: Principal) -> dict:
         "features": {"tonnage": weigh_svc.has_tonnage(db, p), "hauls": hauls_svc.has_hauls(db, p), "routes": routes_svc.has_routes(db, p),
                      "garbage": routes_svc.has_garbage(db, p),
                      # работа оплачивается за тонны (тариф «за тонну»): вместо «Моих часов» — «Мои тонны»
-                     "by_tons": bool(employee is not None and p.can("worklog.view_own") and pay_svc.ton_tariff(db, employee))},
+                     "by_tons": bool(employee is not None and p.can("worklog.view_own")
+                                     and (routes_svc.has_garbage(db, p) or pay_svc.ton_tariff(db, employee)))},
     }
 
 

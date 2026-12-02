@@ -133,10 +133,12 @@ def ton_pending(db: Session, tickets) -> int:
 NO_TONS = {"by_tons": False, "tons": Decimal(0), "rate": Decimal(0), "amount": Decimal(0), "pending": 0, "tariff_name": "", "rate_text": ""}
 
 
-def ton_pay(db: Session, emp: Employee, first: dt.date, last: dt.date, cond=None) -> dict:
-    """Заработок за тонны за период: тонны, ставка, сумма и сколько талонов ещё ждут веса. by_tons=False, если тариф не «за тонну»."""
+def ton_pay(db: Session, emp: Employee, first: dt.date, last: dt.date, cond=None, force: bool = False) -> dict:
+    """Заработок за тонны за период: тонны, ставка, сумма и сколько талонов ещё ждут веса. by_tons=False, если тариф не «за тонну».
+    force — водитель мусоровоза: ему платят только за тонны, поэтому тонны считаем и без тарифа (сумма тогда только по ставкам,
+    проставленным на день в «Зарплате мусоровозов», иначе 0, а интерфейс просит назначить ставку)."""
     tar = ton_tariff(db, emp)
-    if tar is None:
+    if tar is None and not force:
         return dict(NO_TONS)
     stmt = select(WeighTicket).where(WeighTicket.driver_id == emp.id, WeighTicket.ticket_date >= first, WeighTicket.ticket_date <= last,
                                      WeighTicket.archived_at.is_(None))
@@ -144,8 +146,10 @@ def ton_pay(db: Session, emp: Employee, first: dt.date, last: dt.date, cond=None
         stmt = stmt.where(cond(WeighTicket.legal_entity_id))
     tickets = list(db.scalars(stmt))
     rows = ton_rows(db, tickets)
-    return {"by_tons": True, "tons": sum((r["tons"] for r in rows), Decimal(0)), "rate": Decimal(tar.rate), "tariff_name": tar.name, "rate_text": tariff_text(tar),
-            "amount": sum((r["amount"] for r in rows), Decimal(0)), "pending": sum(1 for t in tickets if t.tons is None)}
+    done = [t for t in tickets if t.tons is not None]
+    return {"by_tons": True, "tons": sum((Decimal(t.tons) for t in done), Decimal(0)) if tar is None else sum((r["tons"] for r in rows), Decimal(0)),
+            "rate": Decimal(tar.rate) if tar is not None else Decimal(0), "tariff_name": tar.name if tar is not None else "",
+            "rate_text": tariff_text(tar), "amount": sum((r["amount"] for r in rows), Decimal(0)), "pending": sum(1 for t in tickets if t.tons is None)}
 
 
 def ton_fields(tp: dict) -> dict:
@@ -216,7 +220,7 @@ def amounts(db: Session, logs: list[WorkLog]) -> dict[int, Decimal]:
     return out
 
 
-def month_totals(db: Session, employee_id: int, first: dt.date, last: dt.date, cond=None, scope=None) -> dict:
+def month_totals(db: Session, employee_id: int, first: dt.date, last: dt.date, cond=None, scope=None, garbage: bool = False) -> dict:
     """Заработано за период: часы и суммы по работе и ремонту и общий итог (убранные в архив записи не считаются).
     cond: ограничение по юрлицам, если смотрит сотрудник офиса, которому разрешены не все. «Нет тарифа» — сколько записей без ставки."""
     stmt = select(WorkLog).where(WorkLog.employee_id == employee_id, WorkLog.work_date >= first, WorkLog.work_date <= last,
@@ -230,7 +234,7 @@ def month_totals(db: Session, employee_id: int, first: dt.date, last: dt.date, c
         tot[f"{l.kind}_h"] += Decimal(l.hours)
         tot[l.kind] += amt[l.id]
     emp = db.get(Employee, employee_id)
-    tp = ton_pay(db, emp, first, last, scope.cond if scope is not None else None) if emp is not None else dict(NO_TONS)
+    tp = ton_pay(db, emp, first, last, scope.cond if scope is not None else None, force=garbage) if emp is not None else dict(NO_TONS)
     tot["work"] += tp["amount"]                         # работа за тонны входит в сумму за работу
     out = {k: num(v) for k, v in tot.items()}
     out["total"] = num(tot["work"] + tot["repair"])

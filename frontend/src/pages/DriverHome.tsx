@@ -86,17 +86,18 @@ function EarnedBlock({ e }: { e: Earned }) {
     <section className="stack-sm">
       <h2 className="row" style={{ gap: 8 }}><Wallet size={18} aria-hidden /> Заработано за {e.title} <Link className="small" to="/my-time">{e.by_tons ? "Мои тонны" : "Мои часы"}</Link></h2>
       <div className="kpi-row earned">
-        <Card><span className="muted small">Всего</span><span className="pay-big">{fmtMoney(e.total)} ₽</span><span className="muted small">до вычета налогов</span></Card>
+        <Card><span className="muted small">Всего</span><span className="pay-big">{fmtMoney(e.by_tons ? (e.tons_amount ?? 0) + e.repair : e.total)} ₽</span><span className="muted small">до вычета налогов</span></Card>
         {e.by_tons ? (
-          <Card><span className="muted small">Тонны</span><span className="pay-big">{fmtNum(e.tons, 2)} т</span><span className="small">{fmtMoney(e.tons_amount)} ₽ · {e.tons_rate_text || `${fmtMoney(e.tons_rate)} ₽ за тонну`}</span></Card>
+          <Card><span className="muted small">Привезено тонн</span><span className="pay-big">{fmtNum(e.tons, 2)} т</span><span className="small">{e.tons_rate_text || "ставка за тонну не назначена"}</span></Card>
         ) : (
           <Card><span className="muted small">Работа</span><span className="pay-big">{fmtNum(e.work_h)} ч</span><span className="small">{fmtMoney(e.work)} ₽</span></Card>
         )}
-        <Card><span className="muted small">Ремонт</span><span className="pay-big">{fmtNum(e.repair_h)} ч</span><span className="small">{fmtMoney(e.repair)} ₽</span></Card>
+        {(!e.by_tons || e.repair_h > 0) && <Card><span className="muted small">Ремонт</span><span className="pay-big">{fmtNum(e.repair_h)} ч</span><span className="small">{fmtMoney(e.repair)} ₽</span></Card>}
       </div>
-      {e.no_rate > 0 && <Alert tone="warning">По {e.no_rate} {plural(e.no_rate, "записи", "записям", "записям")} часов нет тарифа, поэтому они пока без суммы. Попросите директора назначить вам тариф: сумма посчитается сама.</Alert>}
+      {!e.by_tons && e.no_rate > 0 && <Alert tone="warning">По {e.no_rate} {plural(e.no_rate, "записи", "записям", "записям")} часов нет тарифа, поэтому они пока без суммы. Попросите директора назначить вам тариф: сумма посчитается сама.</Alert>}
       {e.by_tons && (e.tons_pending ?? 0) > 0 && <Alert tone="info">Талонов без веса: {e.tons_pending}. Они оплатятся, когда вес внесут.</Alert>}
-      {e.by_tons && <p className="muted small">Работа считается по тоннам с талонов весов, часы отдельно не оплачиваются.</p>}
+      {e.by_tons && !e.tons_rate_text && <Alert tone="warning">Ставка за тонну вам пока не назначена, поэтому сумма не считается. Скажите директору: тонны уже записаны, сумма посчитается сама.</Alert>}
+      {e.by_tons && <p className="muted small">Вам платят за привезённые тонны с талонов весов.</p>}
       {e.entries === 0 && !e.by_tons && <p className="muted small">Часов за этот месяц пока нет. Когда их внесёт директор или вы сами, здесь появится сумма.</p>}
     </section>
   );

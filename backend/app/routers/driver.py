@@ -71,7 +71,7 @@ def home(p: Principal = Depends(current), db: Session = Depends(get_db)):
     if emp is not None and p.can("worklog.view_own"):
         first = job_today().replace(day=1)
         earned = {"month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}",
-                  **pay.month_totals(db, emp.id, first, first.replace(day=ts.month_days(first)))}
+                  **pay.month_totals(db, emp.id, first, first.replace(day=ts.month_days(first)), garbage=routes_svc.has_garbage(db, p))}
     return {"today": job_today().isoformat(), "earned": earned, "name": " ".join(x for x in ((emp.first_name, emp.middle_name) if emp else ()) if x),
             "has_vehicle": bool(vehicles), "vehicles": vehicles,
             "can": {"requests": p.can("requests.create"), "waybills": p.can("waybills.view_own") or p.can("waybills.create_own"),

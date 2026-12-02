@@ -25,6 +25,7 @@ from app.resources import job_today
 from app.routers.employees import full_name, get_visible
 from app.services import notify
 from app.services import payroll as pay
+from app.services import routes as routes_svc
 from app.services import timesheet as ts
 
 router = APIRouter(prefix="/payroll", tags=["Заработок"])
@@ -74,7 +75,7 @@ def my_time(month: str = "", p: Principal = Depends(current), db: Session = Depe
     for l in logs:
         tot[f"{l.kind}_h"] += Decimal(l.hours)
         tot[l.kind] += amt[l.id]
-    tonnage = pay.ton_fields(pay.ton_pay(db, emp, first, last))
+    tonnage = pay.ton_fields(pay.ton_pay(db, emp, first, last, force=routes_svc.has_garbage(db, p)))
     tot["work"] += Decimal(str(tonnage["tons_amount"]))          # работа за тонны входит в сумму за работу
     changed = set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == "worklog.day_kind", AuditLog.entity_type == "worklog",
                                                               AuditLog.entity_id.in_([l.id for l in logs])))) if logs else set()

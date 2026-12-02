@@ -33,6 +33,21 @@ def test_garbage_truck_driver_has_garbage_group_but_no_hauls(make_client, world)
     assert d.get("/driver/home").json()["can"]["hauls"] is False
 
 
+def test_garbage_driver_is_paid_by_tons_even_without_ton_tariff(make_client, world):
+    """Мусоровозу платят только за тонны: часов «Работа» у него нет, даже если ставку за тонну ещё не назначили."""
+    from tests.test_ton_pay import ticket
+    set_type(world.va2, "truck_waste")
+    ticket(world, world.d2, "7.5", vehicle=world.va2)
+    d = make_client("drv2")
+    assert d.me["features"]["by_tons"] is True
+    e = d.get("/driver/home").json()["earned"]
+    assert e["by_tons"] is True and e["tons"] == 7.5 and e["tons_amount"] == 0 and e["tons_rate_text"] == ""
+    mine = d.get("/payroll/mine").json()
+    assert mine["tonnage"]["tons"] == 7.5
+    # водитель самосвала с почасовой оплатой — по-прежнему часы
+    assert make_client("drv1").me["features"]["by_tons"] is False
+
+
 def test_garbage_truck_typed_as_dump_truck_is_still_a_garbage_truck(make_client, world):
     set_type(world.va2, "truck_dump", model="мусоровоз")                # так машины пришли из старой программы
     d = make_client("drv2")
