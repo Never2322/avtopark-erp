@@ -36,7 +36,7 @@ def my_vehicles(db: Session, p: Principal) -> list[Vehicle]:
 
 def pay_info(db: Session, p: Principal) -> dict | None:
     """Чем платят водителю за тонны: тариф словами. None — тарифа «за тонну» нет или водитель не видит своих денег."""
-    if p.employee_id is None or not p.can("worklog.view_own"):
+    if p.employee_id is None or not p.can("worklog.view_own") or not p.can("worklog.earned_own"):
         return None
     emp = db.get(Employee, p.employee_id)
     tar = pay.ton_tariff(db, emp) if emp is not None else None
@@ -63,7 +63,8 @@ def my_tonnage(month: str | None = None, p: Principal = Depends(current), db: Se
         rows = list(db.scalars(select(WeighTicket).where(*where).order_by(WeighTicket.ticket_date.desc(), WeighTicket.id.desc()).limit(300)))
         items = items_out(db, p, KINDS["ticket"], rows)
         # заработок водителя: тонны его талонов × ставка за тонну из его тарифа (или ставка, проставленная на день)
-        own = [t for t in rows if t.driver_id is not None and t.driver_id == p.employee_id] if p.can("worklog.view_own") else []
+        own = ([t for t in rows if t.driver_id is not None and t.driver_id == p.employee_id]
+               if p.can("worklog.view_own") and p.can("worklog.earned_own") else [])
         paid = {r["ticket"].id: r for r in pay.ton_rows(db, own)}
         own_ids = {t.id for t in rows if t.driver_id is not None and t.driver_id == p.employee_id}
         for it in items:

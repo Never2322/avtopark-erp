@@ -68,7 +68,7 @@ def home(p: Principal = Depends(current), db: Session = Depends(get_db)):
                 "fuel": fuel,
             })
     earned = None
-    if emp is not None and p.can("worklog.view_own"):
+    if emp is not None and p.can("worklog.view_own") and p.can("worklog.earned_own"):
         first = job_today().replace(day=1)
         earned = {"month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}",
                   **pay.month_totals(db, emp.id, first, first.replace(day=ts.month_days(first)), garbage=routes_svc.has_garbage(db, p))}

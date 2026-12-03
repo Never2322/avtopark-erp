@@ -186,3 +186,25 @@ def test_earned_in_card_respects_legal_entity(make_client, world):
     if r.status_code == 200:
         pay = r.json().get("pay") or {}
         assert (pay.get("earned") or {"total": 0})["total"] == 0
+
+
+def test_earned_hidden_when_role_lacks_earned_permission(make_client, world):
+    """Галочка «Видеть, сколько заработал сам» снята у роли водителя: часы видны, денег нет ни на главной, ни в «Моих часах»."""
+    boss, disp, drv = make_client("dir_a"), make_client("disp_a"), make_client("drv1")
+    work = mk_tariff(boss, "Работа", "work", "hour", 450)
+    assert boss.put(f"/payroll/employees/{world.d1}/tariffs", {"work_tariff_id": work}).status_code == 200
+    office_hours(disp, world, world.d1, "work", 8, n=1)
+    assert drv.get("/driver/home").json()["earned"]["total"] == 3600
+    with session_factory()() as db:
+        role = db.scalar(select(Role).where(Role.code == "driver"))
+        pid = db.scalar(select(Permission.id).where(Permission.code == "worklog.earned_own"))
+        db.execute(delete(RolePermission).where(RolePermission.role_id == role.id, RolePermission.permission_id == pid))
+        db.commit()
+    drv = make_client("drv1")
+    assert drv.get("/driver/home").json()["earned"] is None
+    page = drv.get("/payroll/mine")
+    assert page.status_code == 200
+    d = page.json()
+    assert d["money"] is False and d["totals"]["work_h"] == 8
+    assert d["totals"]["total"] is None and d["totals"]["work"] is None
+    assert all(it["amount"] is None for it in d["items"]) and d["tariffs"] == {"work": None, "repair": None}

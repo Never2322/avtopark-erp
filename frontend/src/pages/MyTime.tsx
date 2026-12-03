@@ -12,14 +12,16 @@ import { useTonnage } from "./Tonnage";
 
 interface TimeItem {
   id: number; work_date: string; kind: "work" | "repair"; kind_label: string; hours: number; vehicle: string; description: string; source: string; office_changed?: boolean;
-  rate_text: string; amount: number; no_rate: boolean;
+  rate_text: string; amount: number | null; no_rate: boolean;
 }
 interface TimeTariff { id: number; name: string; unit: "hour" | "day" | "ton"; rate: number }
 /** Мусоровозы: работа оплачивается по тоннам из талонов весов, а не по часам. */
-interface TimeTons { by_tons: boolean; tons: number; tons_rate: number; tons_amount: number; tons_pending: number; tons_tariff: string; tons_rate_text?: string }
+interface TimeTons { by_tons: boolean; tons: number; tons_rate: number | null; tons_amount: number | null; tons_pending: number; tons_tariff: string; tons_rate_text?: string }
 interface TimeData {
   month: string; title: string; items: TimeItem[];
-  totals: { work_h: number; repair_h: number; work: number; repair: number; total: number };
+  totals: { work_h: number; repair_h: number; work: number | null; repair: number | null; total: number | null };
+  /** false — заработок водителю скрыт в «Ролях и правах»: показываем только часы и тонны */
+  money?: boolean;
   tonnage: TimeTons | null;
   tariffs: { work: TimeTariff | null; repair: TimeTariff | null };
 }
@@ -35,13 +37,15 @@ export function MyTime() {
   const q = useQuery({ queryKey: ["my-time", month], queryFn: () => get<TimeData>("/payroll/mine", { month }), placeholderData: (p) => p });
   const d = q.data;
   const byTons = !!d?.tonnage;
+  const money = d?.money !== false;
+  const rub = (v: number | null | undefined) => (money ? <span>{fmtMoney(v ?? 0)} ₽</span> : null);
   const tickets = useTonnage(month, byTons);
   const tons = tickets.data;
   return (
     <>
       {byTons
-        ? <PageHeader title="Мои тонны" sub="Вам платят за привезённые тонны: каждая ходка — тонны с талона × ставка за тонну. Сумма за месяц идёт в зарплату" />
-        : <PageHeader title="Мои часы" sub="Сколько часов вы работали и ремонтировали. Часы вносит директор или механик. Сумма считается по вашему тарифу, а в конце месяца идёт в зарплату" />}
+        ? <PageHeader title="Мои тонны" sub={money ? "Вам платят за привезённые тонны: каждая ходка — тонны с талона × ставка за тонну. Сумма за месяц идёт в зарплату" : "Сколько тонн вы привезли: каждая ходка — тонны с талона весов"} />
+        : <PageHeader title="Мои часы" sub={money ? "Сколько часов вы работали и ремонтировали. Часы вносит директор или механик. Сумма считается по вашему тарифу, а в конце месяца идёт в зарплату" : "Сколько часов вы работали и ремонтировали. Часы вносит директор или механик"} />}
       <div className="toolbar">
         <div className="row" style={{ gap: 6 }}>
           <Button icon={ChevronLeft} aria-label="Прошлый месяц" onClick={() => setS({ month: shiftMonth(month, -1) })} />
@@ -54,23 +58,23 @@ export function MyTime() {
           <div className="stack">
             <div className="grid cols-3 pay-kpis">
               {d.tonnage ? (
-                <Card><span className="muted small">Привезено тонн</span><strong className="pay-big">{fmtNum(d.tonnage.tons, 2)} т</strong><span>{fmtMoney(d.tonnage.tons_amount)} ₽</span></Card>
+                <Card><span className="muted small">Привезено тонн</span><strong className="pay-big">{fmtNum(d.tonnage.tons, 2)} т</strong>{rub(d.tonnage.tons_amount)}</Card>
               ) : (
-                <Card><span className="muted small">Работа</span><strong className="pay-big">{fmtHM(d.totals.work_h)} ч</strong><span>{fmtMoney(d.totals.work)} ₽</span></Card>
+                <Card><span className="muted small">Работа</span><strong className="pay-big">{fmtHM(d.totals.work_h)} ч</strong>{rub(d.totals.work)}</Card>
               )}
-              {(!d.tonnage || d.totals.repair_h > 0) && <Card><span className="muted small">Ремонт</span><strong className="pay-big">{fmtHM(d.totals.repair_h)} ч</strong><span>{fmtMoney(d.totals.repair)} ₽</span></Card>}
-              <Card><span className="muted small">Итого за {d.title}</span><strong className="pay-big">{fmtMoney(d.tonnage ? d.tonnage.tons_amount + d.totals.repair : d.totals.total)} ₽</strong><span className="muted small">до вычета налогов</span></Card>
+              {(!d.tonnage || d.totals.repair_h > 0) && <Card><span className="muted small">Ремонт</span><strong className="pay-big">{fmtHM(d.totals.repair_h)} ч</strong>{rub(d.totals.repair)}</Card>}
+              {money && <Card><span className="muted small">Итого за {d.title}</span><strong className="pay-big">{fmtMoney(d.tonnage ? (d.tonnage.tons_amount ?? 0) + (d.totals.repair ?? 0) : d.totals.total ?? 0)} ₽</strong><span className="muted small">до вычета налогов</span></Card>}
             </div>
-            {!d.tonnage && <p className="muted small">Ваши тарифы. Работа: {tariffText(d.tariffs.work)}. Ремонт: {tariffText(d.tariffs.repair)}.</p>}
+            {money && !d.tonnage && <p className="muted small">Ваши тарифы. Работа: {tariffText(d.tariffs.work)}. Ремонт: {tariffText(d.tariffs.repair)}.</p>}
             {d.tonnage && (
               <Alert tone="info">
-                {d.tonnage.tons_rate_text
+                {!money ? <>Привезено {fmtNum(d.tonnage.tons, 2)} т. Тонны берутся с талонов весов.</> : d.tonnage.tons_rate_text
                   ? <>Оплата за тонны: {fmtNum(d.tonnage.tons, 2)} т ({d.tonnage.tons_rate_text}) = {fmtMoney(d.tonnage.tons_amount)} ₽. Тонны берутся с талонов весов.</>
                   : <>Привезено {fmtNum(d.tonnage.tons, 2)} т. Ставка за тонну вам пока не назначена, поэтому сумма не считается: скажите директору.</>}{d.totals.work_h > 0 && <> Часы работы ({fmtHM(d.totals.work_h)} ч) записываются, но отдельно не оплачиваются.</>}
-                {d.tonnage.tons_pending > 0 && <> Талонов без веса: {d.tonnage.tons_pending}. Они оплатятся, когда вес внесут.</>}
+                {d.tonnage.tons_pending > 0 && <> Талонов без веса: {d.tonnage.tons_pending}. {money ? "Они оплатятся, когда вес внесут." : "Тонны добавятся, когда вес внесут."}</>}
               </Alert>
             )}
-            {!d.tonnage && (!d.tariffs.work || !d.tariffs.repair) && <Alert tone="warning">Не назначен тариф: {[!d.tariffs.work && "за работу", !d.tariffs.repair && "за ремонт"].filter(Boolean).join(" и ")}. Пока его нет, часы записываются, а сумма равна нулю. Скажите директору.</Alert>}
+            {money && !d.tonnage && (!d.tariffs.work || !d.tariffs.repair) && <Alert tone="warning">Не назначен тариф: {[!d.tariffs.work && "за работу", !d.tariffs.repair && "за ремонт"].filter(Boolean).join(" и ")}. Пока его нет, часы записываются, а сумма равна нулю. Скажите директору.</Alert>}
             {d.tonnage && (
               <Card flush title={`Ходки за ${d.title}`}>
                 {!tons ? <div style={{ padding: 16 }} className="muted">Загрузка…</div> : tons.items.filter((x) => x.own !== false).length === 0
@@ -83,10 +87,10 @@ export function MyTime() {
                           <span>{it.tons != null ? `${fmtNum(it.tons, 3)} т` : <Badge tone="warning">вес ещё не внесён</Badge>}</span>
                           <span className="muted small"><Truck size={12} aria-hidden /> {it.vehicle_id_label.split(" · ")[0]}</span>
                         </div>
-                        <div className="time-pay">
+                        {money && <div className="time-pay">
                           <strong>{it.earned != null ? `${fmtMoney(it.earned)} ₽` : <span className="muted">—</span>}</strong>
                           {it.earned_rate != null && <span className="muted small">{fmtMoney(it.earned_rate)} ₽ за тонну</span>}
-                        </div>
+                        </div>}
                       </li>
                     ))}
                   </ul>
@@ -106,10 +110,10 @@ export function MyTime() {
                         {it.vehicle && <span className="muted small"><Truck size={12} aria-hidden /> {it.vehicle}</span>}
                       </div>
                       {it.description && <div className="muted small">{it.description}</div>}
-                      <div className="time-pay">
-                        <strong>{it.no_rate ? <Badge tone="error">нет тарифа</Badge> : it.rate_text === "за тонны" ? <span className="muted">по тоннам</span> : `${fmtMoney(it.amount)} ₽`}</strong>
+                      {money && <div className="time-pay">
+                        <strong>{it.no_rate ? <Badge tone="error">нет тарифа</Badge> : it.rate_text === "за тонны" ? <span className="muted">по тоннам</span> : `${fmtMoney(it.amount ?? 0)} ₽`}</strong>
                         <span className="muted small">{it.rate_text}{whoAdded(it.source)}</span>
-                      </div>
+                      </div>}
                     </li>
                   ))}
                 </ul>

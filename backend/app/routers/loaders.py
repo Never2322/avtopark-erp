@@ -117,7 +117,7 @@ def home(p: Principal = Depends(current), db: Session = Depends(get_db)):
         notes = [_note_out(n) for n in db.scalars(select(RouteNote).where(RouteNote.employee_id == emp.id)
                                                    .order_by(RouteNote.created_at.desc(), RouteNote.id.desc()).limit(MY_NOTES))]
     earned = None
-    if emp is not None and p.can("worklog.view_own"):
+    if emp is not None and p.can("worklog.view_own") and p.can("worklog.earned_own"):
         earned = {"month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}",
                   **pay.month_totals(db, emp.id, first, first.replace(day=ts.month_days(first)))}
     return {"today": today.isoformat(), "month_title": f"{ts.MONTHS[first.month - 1]} {first.year}",

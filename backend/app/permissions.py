@@ -87,7 +87,8 @@ PERMISSIONS: list[tuple[str, str, str]] = [
     ("timesheet.view", "Табель", "Видеть табель: сколько заработал каждый сотрудник по дням (нужно ещё право смотреть часы работы и ремонта)"),
     ("timesheet.export", "Табель", "Выгружать табель в Excel"),
     *_crud("worklog", "Табель", "часы работы и ремонта (из них считается заработок)"),
-    ("worklog.view_own", "Табель", "Видеть свои часы работы и ремонта и свой заработок"),
+    ("worklog.view_own", "Табель", "Видеть свои часы работы и ремонта («Мои часы», у мусоровозов «Мои тонны»)"),
+    ("worklog.earned_own", "Табель", "Видеть, сколько заработал сам: «Заработано» на главной и суммы в «Моих часах», «Моих тоннах» и «Тоннаже»"),
     ("worklog.enter", "Табель", "Вносить сотрудникам часы работы и ремонта (механик): ставки и суммы не показываются"),
     ("attendance.view", "Выход на работу", "Видеть, кто выйдет на работу в выбранный день"),
     ("attendance.edit", "Выход на работу", "Отмечать выход за сотрудника (например, по телефону)"),
@@ -182,7 +183,7 @@ ROLE_DEFAULTS: dict[str, list[str]] = {
     "accountant": ["dashboard.view", "vehicles.view", "waybills.view", "employees.view", "requests.view", "vehicle_files.view",
                    "legal_entities.view"],
     "employee": ["dashboard.view", "requests.view_own", "requests.create"],
-    "loader": ["loaders.view_own", "attendance.mark_own", "requests.view_own", "requests.create", "worklog.view_own"],
+    "loader": ["loaders.view_own", "attendance.mark_own", "requests.view_own", "requests.create", "worklog.view_own", "worklog.earned_own"],
 }
 
 
@@ -273,7 +274,7 @@ ROLE_DEFAULTS["accountant"] += _all("vehicle_repairs", "tires", only=_VIEW) + _a
 ROLE_DEFAULTS["director"] += _all("worklog")
 ROLE_DEFAULTS["accountant"] += _all("worklog")
 ROLE_DEFAULTS["dispatcher"] += _all("worklog")
-ROLE_DEFAULTS["driver"] += ["worklog.view_own"]
+ROLE_DEFAULTS["driver"] += ["worklog.view_own", "worklog.earned_own"]          # заработок можно скрыть, сняв галочку в «Ролях и правах»
 ROLE_DEFAULTS["mechanic"] += ["worklog.enter"]
 # Выход на работу: водитель отвечает сам; директор и диспетчер видят ответы и могут отметить за человека.
 ROLE_DEFAULTS["director"] += ["attendance.view", "attendance.edit"]

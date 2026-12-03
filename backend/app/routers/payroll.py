@@ -77,14 +77,23 @@ def my_time(month: str = "", p: Principal = Depends(current), db: Session = Depe
         tot[l.kind] += amt[l.id]
     tonnage = pay.ton_fields(pay.ton_pay(db, emp, first, last, force=routes_svc.has_garbage(db, p)))
     tot["work"] += Decimal(str(tonnage["tons_amount"]))          # работа за тонны входит в сумму за работу
+    money = p.can("worklog.earned_own")                          # без этой галочки водитель видит только часы и тонны, без денег
     changed = set(db.scalars(select(AuditLog.entity_id).where(AuditLog.action == "worklog.day_kind", AuditLog.entity_type == "worklog",
                                                               AuditLog.entity_id.in_([l.id for l in logs])))) if logs else set()
+    items = [_item(l, amt, plates, changed) for l in logs]
+    totals = {**{k: pay.num(v) for k, v in tot.items()}, "total": pay.num(tot["work"] + tot["repair"])}
+    tariffs = {"work": _tariff_card(db, emp, "work"), "repair": _tariff_card(db, emp, "repair")}
+    if not money:
+        for it in items:
+            it.update(amount=None, rate_text="", no_rate=False)
+        totals.update(work=None, repair=None, total=None)
+        tonnage.update(tons_rate=None, tons_amount=None, tons_tariff="", tons_rate_text="")
+        tariffs = {"work": None, "repair": None}
     return {
         "month": first.strftime("%Y-%m"), "title": f"{ts.MONTHS[first.month - 1]} {first.year}",
-        "items": [_item(l, amt, plates, changed) for l in logs],
-        "totals": {**{k: pay.num(v) for k, v in tot.items()}, "total": pay.num(tot["work"] + tot["repair"])},
+        "items": items, "totals": totals, "money": money,
         "tonnage": tonnage if tonnage["by_tons"] else None,
-        "tariffs": {"work": _tariff_card(db, emp, "work"), "repair": _tariff_card(db, emp, "repair")},
+        "tariffs": tariffs,
     }
 
 
