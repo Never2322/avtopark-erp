@@ -175,6 +175,10 @@ BILL_CATEGORIES = {"parts": "Запчасти", "fluids": "Жидкости", "c
 # разделы затрат: у каждого свои окошки с лимитом на месяц. «Топливо» — не категория счёта: оно берётся из журнала заправок
 COST_SECTIONS = {"spec": ("parts", "fluids", "consumables"), "fuel": ("fuel", "insurance_to"), "uds": ("trimmers", "tools", "bags")}
 BUDGET_CATEGORIES = {**BILL_CATEGORIES, "fuel": "Топливо"}
+# Годовой лимит (12 месяцев подряд с выбранного месяца): те же категории и «Общий бюджет», из которого вычитаются
+# зарплаты, топливо и лимиты на запчасти, жидкости и расходники
+YEAR_BUDGET_CATEGORIES = {**BUDGET_CATEGORIES, "total": "Общий бюджет"}
+YEAR_BUDGET_MONTHS = 12
 BILL_MAX_ITEMS = 100
 BILL_MAX_FILES = 10
 REPAIR_PHOTO_MAX = 20                # фото к одному результату ремонта

@@ -8,11 +8,12 @@ import { fmtDate, fmtMoney, todayIso } from "../format";
 import { useEntityParam, useUrlState } from "../hooks";
 import { Badge, Button, Card, Empty, FilterChips, PageHeader, QueryState, Table } from "../ui";
 import { BudgetBox } from "./Bills";
+import { YearBudgetRow, type YearBudgets } from "./YearBudget";
 
 interface BudgetItem { code: string; label: string; budget: number | null; spent: number; left: number | null }
 interface Row { cat: string; cat_label: string; date: string; title: string; sub: string; amount: number; vehicle_id: number | null; vehicle: string; link: string }
 interface Data {
-  month: string; budget: { month: string; items: BudgetItem[]; can_edit: boolean } | null; items: Row[]; found: number; total: number;
+  month: string; budget: { month: string; items: BudgetItem[]; can_edit: boolean } | null; year_budget?: YearBudgets | null; items: Row[]; found: number; total: number;
   counts: { fuel: number; insurance_to: number }; can: { add_bill: boolean; fuel_journal: boolean };
 }
 const shiftMonth = (m: string, delta: number) => { const [y, mo] = m.split("-").map(Number); const n = y * 12 + mo - 1 + delta; return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, "0")}`; };
@@ -48,6 +49,7 @@ export function FuelCosts() {
           <FilterChips value={s.cat} onChange={(v) => setS({ cat: v })}
             options={[{ id: "", label: "Все" }, { id: "fuel", label: "Топливо", count: d?.counts.fuel }, { id: "insurance_to", label: "Страховка и ТО", count: d?.counts.insurance_to }]} />
         </div>
+        <YearBudgetRow y={d?.year_budget} two onSaved={() => qc.invalidateQueries({ queryKey: ["fuel-costs"] })} />
         {d?.budget && (
           <div className="budget-boxes two">
             {d.budget.items.map((b) => (

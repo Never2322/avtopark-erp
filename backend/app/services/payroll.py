@@ -152,6 +152,18 @@ def ton_pay(db: Session, emp: Employee, first: dt.date, last: dt.date, cond=None
             "rate_text": tariff_text(tar), "amount": sum((r["amount"] for r in rows), Decimal(0)), "pending": sum(1 for t in tickets if t.tons is None)}
 
 
+def period_salary(db: Session, cond_of, first: dt.date, last: dt.date) -> Decimal:
+    """Сколько начислено всем сотрудникам за период (до вычета налогов) — так же, как в отчёте «Зарплата за месяц»: часы работы
+    и ремонта по ставкам плюс тонны водителей «за тонну». cond_of — ограничение по юрлицам (Scope.cond)."""
+    logs = list(db.scalars(select(WorkLog).where(WorkLog.work_date >= first, WorkLog.work_date <= last, WorkLog.archived_at.is_(None),
+                                                 cond_of(WorkLog.legal_entity_id))))
+    total = sum(amounts(db, logs).values(), Decimal(0))
+    tickets = list(db.scalars(select(WeighTicket).where(WeighTicket.ticket_date >= first, WeighTicket.ticket_date <= last,
+                                                        WeighTicket.archived_at.is_(None), WeighTicket.driver_id.is_not(None),
+                                                        cond_of(WeighTicket.legal_entity_id))))
+    return total + sum((r["amount"] for r in ton_rows(db, tickets)), Decimal(0))
+
+
 def ton_fields(tp: dict) -> dict:
     """Поля тоннажа для ответа сайту (общие для главной водителя, «Моих часов» и карточки сотрудника)."""
     return {"by_tons": tp["by_tons"], "tons": num(tp["tons"]), "tons_rate": num(tp["rate"]), "tons_amount": num(tp["amount"]),

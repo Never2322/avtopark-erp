@@ -9,6 +9,7 @@ import { Page, useDebounced, useEntityParam, useUrlState } from "../hooks";
 import { useVehicleOptions } from "../components/pickers";
 import { Badge, Button, Card, Empty, FilterChips, PageHeader, Pagination, QueryState, Table, Tabs, useToast } from "../ui";
 import { BillAuto } from "./BillAuto";
+import { YearBudgetRow, type YearBudgets } from "./YearBudget";
 
 export interface BillRow {
   id: number; legal_entity_id: number; legal_entity: string; kind: string; kind_label: string; number: string; bill_date: string; supplier_name: string; supplier_inn: string;
@@ -18,7 +19,7 @@ export interface BillRow {
 interface BudgetItem { code: string; label: string; budget: number | null; spent: number; left: number | null }
 interface Budget { month: string; items: BudgetItem[]; none: number; can_edit: boolean }
 interface Totals { count: number; total: number; paid: number; unpaid: number; vat: number; cancelled: number }
-interface BillPage extends Page<BillRow> { totals: Totals; month: string; budget: Budget | null }
+interface BillPage extends Page<BillRow> { totals: Totals; month: string; budget: Budget | null; year_budget?: YearBudgets | null }
 export interface BillMeta {
   categories: { code: string; label: string; section: string }[]; statuses: { code: string; label: string }[]; kinds: { code: string; label: string }[]; vat_rates: { value: number; label: string }[]; units: string[];
   months: string[]; month_labels: Record<string, string>; default_month: string; entities: { id: number; name: string }[];
@@ -173,6 +174,7 @@ export function Bills({ section = "spec" }: { section?: keyof typeof SECTIONS })
               <FilterChips value={s.cat} onChange={(v) => setS({ cat: v, page: "1" })}
                 options={[{ id: "", label: "Все" }, ...cats.map((x) => ({ id: x.code, label: x.label })), ...(section === "spec" ? [{ id: "none", label: "Без категории" }] : [])]} />
             </div>
+            <YearBudgetRow y={d?.year_budget} onSaved={refresh} />
             {d?.budget ? (
               <div className="budget-boxes">
                 {d.budget.items.map((b) => <BudgetBox key={`${d.budget!.month}-${b.code}`} b={b} month={d.budget!.month} can={d.budget!.can_edit} onSaved={refresh} />)}

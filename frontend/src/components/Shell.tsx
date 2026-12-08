@@ -5,6 +5,7 @@ import {
   BellRing, Building2, Camera, CalendarCheck, CalendarClock, CalendarDays, ChevronDown, ChevronRight, ClipboardList, DatabaseBackup, Gauge, LayoutDashboard, LogOut, Menu, PencilLine, ScrollText, Search, ShieldCheck,
   Truck, User as UserIcon, UserCheck, UserCog, Users, UsersRound, Wrench, FolderOpen, NotebookPen, ShoppingCart, ReceiptText, Receipt, Megaphone, Newspaper, Boxes, ArrowLeftRight, BarChart3, FileUp, Hourglass, ListOrdered, MapPin, Navigation, Recycle, Signpost, CalendarRange, Send, Settings, Wallet, Weight, X, type LucideIcon,
   PiggyBank, Fuel, Shovel, MessagesSquare, Volume2, VolumeX,
+  Landmark,
 } from "lucide-react";
 import { ConnectionBar, useOutboxSync } from "./Outbox";
 import { BellMenu, useNotifSummary } from "./Bell";
@@ -149,6 +150,7 @@ const NAV: Group[] = [
     items: [
       { to: "/expenses", label: "Расходы", icon: Receipt, any: ["reports.money"], end: true, words: "траты затраты счета итог месяц" },
       { to: "/bills", label: "Счета на ремонт", icon: ReceiptText, any: ["bills.view"], words: "запчасти поставщик оплата ремонт счёт к оплате затраты на спецтехнику лимит" },
+      { to: "/general-budget", label: "Общий бюджет", icon: Landmark, any: ["bills.view"], end: true, words: "бюджет год годовой лимит зарплаты топливо запчасти" },
       { to: "/fuel-costs", label: "Затраты на топливо", icon: Fuel, any: ["fuel_fills.view", "bills.view", "vehicle_files.view"], end: true, words: "топливо заправки страховка то лимит" },
       { to: "/uds-costs", label: "Затраты на УДС", icon: Shovel, any: ["bills.view"], end: true, words: "удс триммеры инструмент перчатки мешки лимит" },
       ...sectionItems("expenses", "orders", "documents"),
@@ -384,7 +386,7 @@ export function Shell() {
                     if (i.sub) lastSub = i.sub;
                     const n = badgeOf(i.badge);
                     return (
-                      <div key={i.to}>
+                      <div key={i.id ?? i.to}>
                         {cap && <div className="nav-sub">{cap}</div>}
                         <NavLink to={i.to} end={i.end} title={i.label} className={({ isActive }) => `nav-link ${isActive || here?.item === i ? "active" : ""}`}>
                           <i.icon size={17} aria-hidden />
@@ -534,7 +536,7 @@ function QuickNav({ groups, onClose, onPick }: { groups: Group[]; onClose: () =>
               const head = !words.length && f.g.title !== lastGroup ? f.g.title : "";
               lastGroup = f.g.title;
               return (
-                <li key={f.i.to} role="presentation">
+                <li key={f.i.id ?? f.i.to} role="presentation">
                   {head && <div className="qnav-head" aria-hidden>{head}</div>}
                   <div id={`qnav-${n}`} role="option" aria-selected={n === cur} className={`qnav-item ${n === cur ? "on" : ""}`} onMouseMove={() => cur !== n && setCur(n)} onClick={() => onPick(f.i.to)}>
                     <f.i.icon size={17} aria-hidden />

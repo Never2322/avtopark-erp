@@ -10,6 +10,7 @@ import { Vehicles } from "./pages/Vehicles";
 import { VehicleCard } from "./pages/VehicleCard";
 import { Requests } from "./pages/Requests";
 import { RequestCard } from "./pages/RequestCard";
+import { GeneralBudget } from "./pages/YearBudget";
 import { Waybills } from "./pages/Waybills";
 import { WaybillCard } from "./pages/WaybillCard";
 import { ReadingsReview } from "./pages/ReadingsReview";
@@ -137,6 +138,7 @@ export function App() {
         <Route path="expenses" element={<Guard any={["reports.money"]}><Expenses /></Guard>} />
         <Route path="vehicle-finance" element={<Guard any={["vehicle_finance.view"]}><VehicleCosts /></Guard>} />
         <Route path="bills" element={<Guard any={["bills.view"]}><Bills /></Guard>} />
+        <Route path="general-budget" element={<Guard any={["bills.view"]}><GeneralBudget /></Guard>} />
         <Route path="bills/new" element={<Guard any={["bills.create"]}><BillForm /></Guard>} />
         <Route path="bills/:id" element={<Guard any={["bills.view"]}><BillCard /></Guard>} />
         <Route path="bills/:id/edit" element={<Guard any={["bills.edit"]}><BillForm /></Guard>} />

@@ -24,8 +24,9 @@ from app.common import fail, like, page_of, utcnow
 from app.exporting import check_format, table_response
 from app.db import get_db
 from app.deps import Principal, current, require
+from app.enums import YEAR_BUDGET_CATEGORIES, YEAR_BUDGET_MONTHS
 from app.enums import BILL_CATEGORIES, BUDGET_CATEGORIES, COST_SECTIONS, INSURANCE_DOC_KINDS, BILL_KINDS, BILL_MAX_FILES, BILL_STATUSES, BILL_UNITS, BILL_YEAR_MAX, BILL_YEAR_MIN, REQUEST_STATUSES, VAT_RATES
-from app.models import (BillBudget, Counterparty, DossierDoc, FuelFill, LegalEntity, RepairBill, RepairBillFile, RepairBillItem, RequestPart, ServiceRequest, StoredFile, User,
+from app.models import (BillBudget, YearBudget, Counterparty, DossierDoc, FuelFill, LegalEntity, RepairBill, RepairBillFile, RepairBillItem, RequestPart, ServiceRequest, StoredFile, User,
                         Vehicle)
 from app.registry import org_tz
 from app.routers.dossier import read_uploads, store
@@ -91,6 +92,13 @@ class CategoryIn(BaseModel):
 class BudgetIn(BaseModel):
     month: str = Field(min_length=7, max_length=7)
     category: str
+    amount: str | int | float | None = None
+
+
+class YearBudgetIn(BaseModel):
+    category: str
+    start: str = Field(min_length=7, max_length=7)                      # первый месяц периода, 2026-12
+    old_start: str | None = Field(default=None, min_length=7, max_length=7)  # при переносе начала периода: где он был
     amount: str | int | float | None = None
 
 
@@ -303,6 +311,82 @@ def budgets(db: Session, p: Principal, month: str, legal_entity_id: int | None, 
             "can_edit": bool(p.scope("bills.edit"))}
 
 
+# ---------------------------------------------------------------- годовые лимиты (12 месяцев с выбранного месяца)
+
+def add_months(first: dt.date, n: int) -> dt.date:
+    y, m = divmod(first.month - 1 + n, 12)
+    return dt.date(first.year + y, m + 1, 1)
+
+
+def year_end(start: dt.date) -> dt.date:
+    return add_months(start, YEAR_BUDGET_MONTHS) - dt.timedelta(days=1)
+
+
+def period_label(start: dt.date) -> str:
+    end = add_months(start, YEAR_BUDGET_MONTHS - 1)
+    return f"{MONTH_NAMES[start.month - 1]} {start.year} – {MONTH_NAMES[end.month - 1]} {end.year}"
+
+
+def year_row(db: Session, category: str, at: dt.date) -> YearBudget | None:
+    """Годовой лимит категории, в 12 месяцев которого входит месяц at."""
+    return db.scalar(select(YearBudget).where(YearBudget.category == category, YearBudget.start_month <= at,
+                                              YearBudget.start_month > add_months(at, -YEAR_BUDGET_MONTHS))
+                     .order_by(YearBudget.start_month.desc()).limit(1))
+
+
+def this_month() -> dt.date:
+    t = today()
+    return dt.date(t.year, t.month, 1)
+
+
+def year_budgets(db: Session, p: Principal, month: str | None, legal_entity_id: int | None, section: str = "spec") -> dict:
+    """Годовые лимиты категорий раздела для периода, в который входит выбранный месяц: выделено, потрачено за эти 12 месяцев, осталось."""
+    at = month_first(month or "") or this_month()
+    items = []
+    for code in section_of(section):
+        row = year_row(db, code, at)
+        item = {"code": code, "label": BUDGET_CATEGORIES[code], "budget": None, "start": None, "period": "", "spent": 0.0, "left": None}
+        if row is not None:
+            sp = spent_by_code(db, p, [code], row.start_month, year_end(row.start_month), legal_entity_id).get(code) or 0
+            item.update(budget=money(row.amount), start=row.start_month.strftime("%Y-%m"), period=period_label(row.start_month),
+                        spent=money(sp), left=money(row.amount - sp))
+        items.append(item)
+    return {"month": at.strftime("%Y-%m"), "items": items, "can_edit": bool(p.scope("bills.edit"))}
+
+
+def save_year_budget(db: Session, p: Principal, body: YearBudgetIn) -> None:
+    """Сохранить годовой лимит: сумма и первый месяц периода. Пустая сумма — лимит убран. Периоды одной категории не пересекаются."""
+    if body.category not in YEAR_BUDGET_CATEGORIES:
+        raise fail(422, "bad_category", "Неизвестная категория", "category")
+    start = month_first(body.start)
+    if start is None:
+        raise fail(422, "bad_month", "Месяц нужен в виде 2026-12", "start")
+    old = month_first(body.old_start) if body.old_start else None
+    row = None
+    if old is not None:
+        row = db.scalar(select(YearBudget).where(YearBudget.category == body.category, YearBudget.start_month == old))
+    if row is None:
+        row = db.scalar(select(YearBudget).where(YearBudget.category == body.category, YearBudget.start_month == start))
+    if body.amount in (None, ""):
+        if row is not None:
+            db.delete(row)
+    else:
+        amount = svc.to_money(body.amount, what="Лимит", field="amount")
+        clash = db.scalar(select(YearBudget).where(
+            YearBudget.category == body.category, YearBudget.start_month > add_months(start, -YEAR_BUDGET_MONTHS),
+            YearBudget.start_month < add_months(start, YEAR_BUDGET_MONTHS), *([YearBudget.id != row.id] if row is not None else [])).limit(1))
+        if clash is not None:
+            raise fail(422, "period_overlap", f"Период пересекается с уже заданным годовым лимитом ({period_label(clash.start_month)}). "
+                                               "Начните новый период после его окончания или поменяйте тот лимит.", "start")
+        if row is None:
+            db.add(YearBudget(category=body.category, start_month=start, amount=amount, updated_by_id=p.id))
+        else:
+            row.start_month, row.amount, row.updated_by_id = start, amount, p.id
+    audit.log(db, p, "budget.year", "year_budget", None, None, category=YEAR_BUDGET_CATEGORIES[body.category], period=period_label(start),
+              amount=str(body.amount or ""))
+    db.commit()
+
+
 def lookups(db: Session, rows: list[RepairBill]):
     vids = {b.vehicle_id for b in rows if b.vehicle_id}
     rids = {b.request_id for b in rows if b.request_id}
@@ -353,7 +437,8 @@ def list_bills(month: str | None = None, vehicle_id: int | None = None, status: 
     objs = [r[0] for r in rows]
     vehicles, requests, ents, files_n = lookups(db, objs)
     return {"items": [row_out(db, p, b, vehicles, requests, ents, files_n) for b in objs], "total": total, "page": page, "page_size": page_size,
-            "totals": sums(db, cond), "month": month, "budget": budgets(db, p, month, legal_entity_id, section)}
+            "totals": sums(db, cond), "month": month, "budget": budgets(db, p, month, legal_entity_id, section),
+            "year_budget": year_budgets(db, p, month, legal_entity_id, section)}
 
 
 def export_rows(db: Session, cond: list) -> list[RepairBill]:
@@ -913,6 +998,13 @@ def set_budget(body: BudgetIn, p: Principal = Depends(require("bills.edit")), db
               amount=str(body.amount or ""))
     db.commit()
     return budgets(db, p, body.month, None, next((k for k, v in COST_SECTIONS.items() if body.category in v), "spec"))
+
+
+@router.put("/bills/budget/year")
+def set_year_budget(body: YearBudgetIn, p: Principal = Depends(require("bills.edit")), db: Session = Depends(get_db)):
+    """Годовой лимит категории: сколько выделено на 12 месяцев и с какого месяца они считаются."""
+    save_year_budget(db, p, body)
+    return {"ok": True}
 
 
 @router.post("/bills/{bid}/status")

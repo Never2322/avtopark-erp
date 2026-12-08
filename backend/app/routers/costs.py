@@ -14,7 +14,7 @@ from app.deps import Principal, current
 from app.enums import BUDGET_CATEGORIES, INSURANCE_DOC_KINDS
 from app.models import DossierDoc, FuelFill, RepairBill, Vehicle
 from app.registry import _vehicle_label
-from app.routers.bills import budgets, month_first, month_last
+from app.routers.bills import budgets, month_first, month_last, year_budgets
 from app.services.reminders import local_today
 
 router = APIRouter(prefix="/costs", tags=["Затраты"])
@@ -81,6 +81,6 @@ def fuel_costs(month: str | None = None, category: str = "", vehicle_id: int | N
                 f"/dossier/vehicles/{x.vehicle_id}")
     items.sort(key=lambda r: (r["date"], r["amount"]), reverse=True)
     counts = {"fuel": sum(1 for r in items if r["cat"] == "fuel"), "insurance_to": sum(1 for r in items if r["cat"] == "insurance_to")}
-    return {"month": month, "budget": budgets(db, p, month, legal_entity_id, "fuel"), "items": items[:LIMIT], "found": len(items), "counts": counts,
+    return {"month": month, "budget": budgets(db, p, month, legal_entity_id, "fuel"), "year_budget": year_budgets(db, p, month, legal_entity_id, "fuel"), "items": items[:LIMIT], "found": len(items), "counts": counts,
             "total": round(sum(r["amount"] for r in items), 2),
             "can": {"add_bill": bool(p.scope("bills.create")), "fuel_journal": bool(fsc)}}
