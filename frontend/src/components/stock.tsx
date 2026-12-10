@@ -95,7 +95,7 @@ export function StockMoveModal({ kind: first = "receipt", itemId, entity, onClos
   const kinds = (o?.kinds ?? []).map((k) => ({ id: k.code, label: k.label }));
   const item = isNew ? undefined : o?.items.find((i) => String(i.id) === v.item_id);
   const whs = useMemo(() => (o?.warehouses ?? []).filter((w) => !item || w.legal_entity_id === item.legal_entity_id), [o, item]);
-  const vehicles = useMemo(() => (o?.vehicles ?? []).filter((x) => !item || x.legal_entity_id === item.legal_entity_id), [o, item]);
+  const vehicles = useMemo(() => o?.vehicles ?? [], [o]);             // любая машина парка: склад общий
   const candidates = useMemo(() => {
     const t = v.filter.trim().toLowerCase();
     const list = (o?.items ?? []).filter((i) => (v.kind === "receipt" || i.total > 0 || String(i.id) === v.item_id) && (!t || `${i.name} ${i.sku}`.toLowerCase().includes(t)));

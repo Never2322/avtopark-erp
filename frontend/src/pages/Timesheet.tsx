@@ -66,9 +66,11 @@ export function Timesheet() {
     if (!el) return;
     const target = el.querySelector<HTMLElement>("th.ts-day.today") ?? el.querySelector<HTMLElement>("th.ts-day:last-of-type");
     if (!target) return;
-    // видимая часть для дней: между закреплённым именем слева и закреплёнными «Часов»/«Итого» справа; ставим нужный день посередине
+    // видимая часть для дней: между закреплённым именем слева и закреплёнными итогами справа («Тонн» или работа и ремонт, «Итого»);
+    // ставим нужный день посередине. Скрытые и незакреплённые (на узком экране) колонки не считаем.
     const width = (sel: string) => el.querySelector<HTMLElement>(sel)?.offsetWidth ?? 0;
-    const left = width("th.ts-name"), right = width("th.ts-hours") * (getComputedStyle(el.querySelector(".ts-hours")!).display === "none" ? 0 : 1) + width("th.ts-total");
+    const pinned = [...el.querySelectorAll<HTMLElement>("thead th.ts-sum")].filter((th) => getComputedStyle(th).position === "sticky");
+    const left = width("th.ts-name"), right = pinned.reduce((s, th) => s + th.offsetWidth, 0);
     const free = el.clientWidth - left - right;
     el.scrollLeft = Math.max(0, target.offsetLeft + target.offsetWidth / 2 - left - free / 2);
   }, [loaded, entity]);
@@ -127,7 +129,10 @@ export function Timesheet() {
                           <tr>
                             <th className="ts-name">Сотрудник</th>
                             {sheet.days.map((d) => <th key={d.n} className={`ts-day ${d.off ? "off" : ""} ${d.today ? "today" : ""}`}><span>{d.n}</span><small>{d.wd}</small></th>)}
-                            {tons ? <th className="ts-sum ts-hours" title="Вывезено тонн за месяц">Тонн</th> : <th className="ts-sum ts-hours" title="Отработано часов за месяц">Часов</th>}<th className="ts-sum ts-total" title="Заработано за месяц, до вычета налогов">Итого, ₽</th>
+                            {tons ? <th className="ts-sum ts-hours" title="Вывезено тонн за месяц">Тонн</th> : <>
+                              <th className="ts-sum ts-wh" title="Часы работы за месяц">Работа, ч</th><th className="ts-sum ts-wr" title="Сумма за работу за месяц">Работа, ₽</th>
+                              <th className="ts-sum ts-rh" title="Часы ремонта за месяц">Ремонт, ч</th><th className="ts-sum ts-rr" title="Сумма за ремонт за месяц">Ремонт, ₽</th></>}
+                            <th className="ts-sum ts-total" title="Заработано за месяц, до вычета налогов">Итого, ₽</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -149,7 +154,11 @@ export function Timesheet() {
                                   </td>
                                 );
                               })}
-                              <td className="ts-sum ts-hours num">{tons ? cellTons(r.totals.tons) : r.totals.work_h + r.totals.repair_h ? fmtH(r.totals.work_h + r.totals.repair_h) : ""}</td>
+                              {tons ? <td className="ts-sum ts-hours num">{cellTons(r.totals.tons)}</td> : <>
+                                <td className="ts-sum ts-wh num">{r.totals.work_h ? fmtH(r.totals.work_h) : ""}</td>
+                                <td className="ts-sum ts-wr num">{r.totals.work ? fmtMoney(r.totals.work) : ""}</td>
+                                <td className="ts-sum ts-rh num">{r.totals.repair_h ? fmtH(r.totals.repair_h) : ""}</td>
+                                <td className="ts-sum ts-rr num">{r.totals.repair ? fmtMoney(r.totals.repair) : ""}</td></>}
                               <td className="ts-sum ts-total num" title={payHint(r.totals)}><strong>{r.totals.total ? fmtMoney(r.totals.total) : ""}</strong></td>
                             </tr>
                           ))}
@@ -162,7 +171,9 @@ export function Timesheet() {
                               if (tons) { const t = sheet.day_tons?.[String(d.n)] ?? 0; return <td key={d.n} className={`ts-amt ${d.off ? "off" : ""}`} title={t ? `${cellTons(t)} т — ${fmtMoney(v)} ₽` : undefined}>{cellTons(t)}</td>; }
                               return <td key={d.n} className={`ts-amt ${d.off ? "off" : ""}`} title={v ? `${fmtMoney(v)} ₽` : undefined}>{cellMoney(v)}</td>;
                             })}
-                            <td className="ts-sum ts-hours num">{tons ? cellTons(sheet.totals.tons) : fmtH(sheet.totals.work_h + sheet.totals.repair_h)}</td>
+                            {tons ? <td className="ts-sum ts-hours num">{cellTons(sheet.totals.tons)}</td> : <>
+                              <td className="ts-sum ts-wh num">{fmtH(sheet.totals.work_h)}</td><td className="ts-sum ts-wr num">{fmtMoney(sheet.totals.work)}</td>
+                              <td className="ts-sum ts-rh num">{fmtH(sheet.totals.repair_h)}</td><td className="ts-sum ts-rr num">{fmtMoney(sheet.totals.repair)}</td></>}
                             <td className="ts-sum ts-total num"><strong>{fmtMoney(sheet.totals.total)}</strong></td>
                           </tr>
                         </tfoot>

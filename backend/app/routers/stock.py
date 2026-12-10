@@ -173,10 +173,9 @@ def options(legal_entity_id: int | None = None, p: Principal = Depends(current),
     writer = bool(p.scope("stock_moves.create") or p.scope("stock_moves.edit"))
     vehicles, suppliers = [], []
     if writer:
-        vscope = p.scope("stock_moves.create") | p.scope("stock_moves.edit")
-        vq = select(Vehicle).where(vscope.cond(Vehicle.legal_entity_id), Vehicle.archived_at.is_(None)).order_by(Vehicle.plate)
-        if legal_entity_id is not None:
-            vq = vq.where(Vehicle.legal_entity_id == legal_entity_id)
+        # детали лежат на складе одного юрлица (например, «Прима Сервис»), а ставят их на машины любого юрлица (решение заказчика
+        # 10.12.2026): в расходе и списании выбирается любая машина парка, не из архива
+        vq = select(Vehicle).where(Vehicle.archived_at.is_(None)).order_by(Vehicle.plate)
         vehicles = [{"id": v.id, "label": vehicle_label(v), "legal_entity_id": v.legal_entity_id} for v in db.scalars(vq.limit(1000))]
         suppliers = [{"id": c.id, "label": c.name} for c in db.scalars(select(Counterparty).where(
             Counterparty.archived_at.is_(None), Counterparty.kind.in_(("supplier", "both"))).order_by(Counterparty.name).limit(1000))]
@@ -388,8 +387,8 @@ def check_links(db: Session, kind: str, entity_id: int, counterparty_id: int | N
         if kind not in ("issue", "writeoff"):
             raise fail(422, "bad_vehicle", "Машина указывается только при расходе и списании", "vehicle_id")
         v = db.get(Vehicle, vehicle_id)
-        if not v or v.legal_entity_id != entity_id or v.archived_at:
-            raise fail(422, "bad_vehicle", "Выберите машину этого юрлица (не из архива)", "vehicle_id")
+        if not v or v.archived_at:                      # машина может быть любого юрлица: склад общий на весь парк
+            raise fail(422, "bad_vehicle", "Выберите машину из списка (не из архива)", "vehicle_id")
 
 
 def add_move(db: Session, p: Principal, item: StockItem, kind: str, wh: Warehouse, to_wh: Warehouse | None, qty: Decimal, price: Decimal | None,

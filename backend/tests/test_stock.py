@@ -139,7 +139,7 @@ def test_move_validation(make_client, world):
         (dict(kind="transfer", qty=1, to_warehouse_id=main), "to_warehouse_id"), (dict(kind="transfer", qty=1), "to_warehouse_id"),
         (dict(kind="issue", qty=1, to_warehouse_id=garage), "to_warehouse_id"),
         (dict(kind="issue", qty=1, counterparty_id=1), "counterparty_id"), (dict(kind="receipt", qty=1, vehicle_id=world.va1), "vehicle_id"),
-        (dict(kind="issue", qty=1, vehicle_id=world.vb1), "vehicle_id"),
+        (dict(kind="issue", qty=1, vehicle_id=999999), "vehicle_id"),
         (dict(kind="issue", qty=1, warehouse_id=99999), "warehouse_id"),
         (dict(kind="receipt", qty=1, doc_number="x" * 61), "doc_number"),
     ]
@@ -312,6 +312,8 @@ def test_options_for_storekeeper_include_own_lists(make_client, world):
     ok(move(store, "receipt", f, w, 3))
     o = store.get("/stock/options").json()
     assert [v["label"][:9] for v in o["vehicles"]][:1] == ["А001АА54 "] and any(s["id"] == sup for s in o["suppliers"])
+    # склад общий на весь парк: в расходе и списании видны машины и других юрлиц (у кладовщика права только на «А»)
+    assert {v["id"] for v in o["vehicles"]} >= {world.va1, world.vb1}
     it = o["items"][0]
     assert it["total"] == 3 and it["places"] == [{"warehouse_id": w, "qty": 3.0, "qty_text": "3"}]
     assert o["can"]["create"] and o["can"]["edit"] and not o["can"]["void"]
@@ -582,3 +584,14 @@ def test_registry_sections_show_totals(make_client, world):
     assert store.get("/stock_items").json()["items"][0]["state"]["text"] == "В наличии"
     d = Decimal(str(store.get("/stock_items").json()["items"][0]["min_qty"]))
     assert d == 5
+
+
+def test_writeoff_to_vehicle_of_another_entity(make_client, world):
+    """Товар записан на склад юрлица «А», а деталь ставят на машину юрлица «Б»: списать можно."""
+    store = make_client("store_a")
+    w, f = wh(store, world), item(store, world)
+    ok(move(store, "receipt", f, w, 3))
+    ok(move(store, "writeoff", f, w, 1, vehicle_id=world.vb1))
+    m = make_client("dir_a").get("/stock/moves", params={"kind": "writeoff"}).json()["items"][0]
+    assert m["vehicle_id"] == world.vb1 and m["vehicle"].startswith("В001ВВ54")
+    assert one(store, "Фильтр масляный")["total_text"] == "2"

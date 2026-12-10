@@ -2732,3 +2732,13 @@ html.in-app { --safe-top: var(--native-safe-top, 0px); --safe-bottom: var(--nati
 .general-line { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border);
   border-radius: 10px; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .general-budget { grid-template-columns: 1fr; } }
+
+/* табель зарплат: работа и ремонт отдельно (часы и суммы), закреплены справа вместе с итогом */
+.ts-money-table .ts-wh, .ts-money-table .ts-wr, .ts-money-table .ts-rh, .ts-money-table .ts-rr { position: sticky; z-index: 1; background: var(--card); }
+.ts-money-table thead :is(.ts-wh, .ts-wr, .ts-rh, .ts-rr), .ts-money-table tfoot :is(.ts-wh, .ts-wr, .ts-rh, .ts-rr) { z-index: 3; background: var(--surface); }
+.ts-money-table .ts-rr { right: 92px; min-width: 86px; width: 86px; max-width: 86px; }
+.ts-money-table .ts-rh { right: 178px; min-width: 72px; width: 72px; max-width: 72px; }
+.ts-money-table .ts-wr { right: 250px; min-width: 86px; width: 86px; max-width: 86px; }
+.ts-money-table .ts-wh { right: 336px; min-width: 72px; width: 72px; max-width: 72px; border-left: 1px solid var(--text-2); }
+.ts-money-table .ts-rh { border-left: 1px solid var(--border); }
+@media (max-width: 900px) { .ts-money-table :is(.ts-wh, .ts-wr, .ts-rh, .ts-rr) { position: static; } }

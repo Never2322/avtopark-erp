@@ -35,7 +35,7 @@ function EditModal({ m, onClose }: { m: Move; onClose: () => void }) {
     onSuccess: () => { qc.invalidateQueries(); toast.success("Описание сохранено"); onClose(); },
     onError: f.fail,
   });
-  const vehicles = (opts.data?.vehicles ?? []).filter((x) => x.legal_entity_id === m.legal_entity_id);
+  const vehicles = opts.data?.vehicles ?? [];                         // любая машина парка: склад общий
   return (
     <Modal title="Изменить описание движения" onClose={onClose} footer={<><Button onClick={onClose}>Отмена</Button><Button variant="primary" loading={save.isPending} onClick={() => { f.clear(); save.mutate(); }}>Сохранить</Button></>}>
       <div className="stack">

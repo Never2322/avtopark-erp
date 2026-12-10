@@ -41,7 +41,8 @@ export function TimesheetPrint() {
                     <th rowSpan={2} style={{ width: 28 }}>№</th>
                     <th rowSpan={2} style={{ textAlign: "left", minWidth: 150 }}>Сотрудник</th>
                     {d.days.map((x) => <th key={x.n} className={x.off ? "off" : ""}>{x.n}</th>)}
-                    <th rowSpan={2}>{tons ? "Тонн" : "Часов"}</th><th rowSpan={2}>Итого, ₽</th>
+                    {tons ? <th rowSpan={2}>Тонн</th> : <><th rowSpan={2}>Работа, ч</th><th rowSpan={2}>Работа, ₽</th><th rowSpan={2}>Ремонт, ч</th><th rowSpan={2}>Ремонт, ₽</th></>}
+                    <th rowSpan={2}>Итого, ₽</th>
                   </tr>
                   <tr>{d.days.map((x) => <th key={x.n} className={`wd ${x.off ? "off" : ""}`}>{x.wd}</th>)}</tr>
                 </thead>
@@ -51,14 +52,19 @@ export function TimesheetPrint() {
                       <td className="c">{i + 1}</td>
                       <td style={{ textAlign: "left" }}>{r.name}{r.position && <div className="cap">{r.position}</div>}</td>
                       {d.days.map((x) => <td key={x.n} className={`c ts-p ${x.off ? "off" : ""}`}>{tons ? cellTons(r.days[String(x.n)]?.tons) : cellMoney(r.days[String(x.n)]?.total ?? 0)}</td>)}
-                      <td className="num">{tons ? cellTons(r.totals.tons) : r.totals.work_h + r.totals.repair_h ? fmtH(r.totals.work_h + r.totals.repair_h) : ""}</td>
+                      {tons ? <td className="num">{cellTons(r.totals.tons)}</td> : <>
+                        <td className="num">{r.totals.work_h ? fmtH(r.totals.work_h) : ""}</td><td className="num">{r.totals.work ? fmtMoney(r.totals.work) : ""}</td>
+                        <td className="num">{r.totals.repair_h ? fmtH(r.totals.repair_h) : ""}</td><td className="num">{r.totals.repair ? fmtMoney(r.totals.repair) : ""}</td></>}
                       <td className="num">{r.totals.total ? fmtMoney(r.totals.total) : ""}</td>
                     </tr>
                   ))}
                   <tr className="strong">
                     <td colSpan={2} style={{ textAlign: "right" }}>Итого за день</td>
                     {d.days.map((x) => <td key={x.n} className={`c ts-p ${x.off ? "off" : ""}`}>{tons ? cellTons(d.day_tons?.[String(x.n)]) : cellMoney(d.day_totals[String(x.n)] ?? 0)}</td>)}
-                    <td className="num">{tons ? cellTons(d.totals.tons) : fmtH(d.totals.work_h + d.totals.repair_h)}</td><td className="num">{fmtMoney(d.totals.total)}</td>
+                    {tons ? <td className="num">{cellTons(d.totals.tons)}</td> : <>
+                      <td className="num">{fmtH(d.totals.work_h)}</td><td className="num">{fmtMoney(d.totals.work)}</td>
+                      <td className="num">{fmtH(d.totals.repair_h)}</td><td className="num">{fmtMoney(d.totals.repair)}</td></>}
+                    <td className="num">{fmtMoney(d.totals.total)}</td>
                   </tr>
                 </tbody>
               </table>
